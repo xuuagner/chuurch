@@ -40,3 +40,58 @@ export function buildCommentTree(comments: Comment[], includeHidden = false): Co
 export function countComments(nodes: CommentNode[]): number {
   return nodes.reduce((sum, node) => sum + 1 + countComments(node.replies), 0);
 }
+
+export function commentsForPost(comments: Comment[], postId: string): Comment[] {
+  return comments.filter((comment) => comment.post_id === postId);
+}
+
+export function mergeCommentsForPost(existing: Comment[], postId: string, incoming: Comment[]): Comment[] {
+  const others = existing.filter((comment) => comment.post_id !== postId);
+  const seen = new Set<string>();
+  const merged: Comment[] = [];
+  for (const comment of incoming) {
+    if (comment.post_id !== postId || seen.has(comment.id)) continue;
+    seen.add(comment.id);
+    merged.push(comment);
+  }
+  return [...others, ...merged];
+}
+
+export function publishedCommentCount(comments: Comment[], postId: string): number {
+  return comments.filter((comment) => comment.post_id === postId && comment.status === "published").length;
+}
+
+export function shouldFetchPostComments(options: {
+  demoMode: boolean;
+  loadedPostIds: Iterable<string>;
+  loadingPostIds: Iterable<string>;
+  postId: string;
+}): boolean {
+  if (options.demoMode) return false;
+  const loaded = options.loadedPostIds instanceof Set ? options.loadedPostIds : new Set(options.loadedPostIds);
+  const loading = options.loadingPostIds instanceof Set ? options.loadingPostIds : new Set(options.loadingPostIds);
+  return !loaded.has(options.postId) && !loading.has(options.postId);
+}
+
+export function mapCommentRow(row: {
+  id: string;
+  post_id: string;
+  parent_id: string | null;
+  author_id: string;
+  body: string;
+  status: Comment["status"];
+  created_at: string;
+  profiles?: { handle?: string } | { handle?: string }[] | null;
+}): Comment {
+  const profile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+  return {
+    id: row.id,
+    post_id: row.post_id,
+    parent_id: row.parent_id,
+    author_id: row.author_id,
+    body: row.body,
+    status: row.status,
+    created_at: row.created_at,
+    author_handle: profile?.handle,
+  };
+}

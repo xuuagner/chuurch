@@ -6,10 +6,17 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { isSupabaseConfigured } from "@/lib/config";
+import {
+  mapCommentRow,
+  mergeCommentsForPost,
+  publishedCommentCount,
+  shouldFetchPostComments,
+} from "@/lib/comments";
 import { DEMO_COMMENTS, DEMO_GUEST, DEMO_POSTS } from "@/lib/demo-data";
 import { useHydrated } from "@/lib/use-hydrated";
 import {
@@ -26,21 +33,36 @@ import {
   voteDemoPost,
   type DemoState,
 } from "@/lib/demo-store";
+import {
+  appendFeedPage,
+  dedupePostsById,
+  liveFeedQuery,
+  mapPostRow,
+  pageHasMore,
+} from "@/lib/feed";
 import { extensionForMime, validateMediaFile } from "@/lib/media";
+import { deletePostAndCleanupStorage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/client";
 import type {
   Comment,
   ContentStatus,
   Post,
   SessionUser,
+  SortMode,
   Tag,
+  TagFilter,
 } from "@/lib/types";
-import type { VoteState } from "@/lib/votes";
+import { applyVoteDelta, nextVote, type VoteState } from "@/lib/votes";
 
 type SubmitInput = {
   title: string;
   tag: Tag;
   file: File;
+};
+
+type FeedQuery = {
+  sort: SortMode;
+  tag: TagFilter;
 };
 
 type ChuurchContextValue = {
@@ -51,7 +73,14 @@ type ChuurchContextValue = {
   comments: Comment[];
   votes: Record<string, VoteState>;
   error: string | null;
+  feedHasMore: boolean;
+  feedLoadingMore: boolean;
+  commentsLoading: Record<string, boolean>;
   refresh: () => Promise<void>;
+  setFeedQuery: (query: FeedQuery) => Promise<void>;
+  loadMorePosts: () => Promise<void>;
+  loadPost: (postId: string) => Promise<Post | null>;
+  loadComments: (postId: string) => Promise<void>;
   vote: (postId: string, value: 1 | -1) => Promise<void>;
   addComment: (postId: string, body: string, parentId?: string | null) => Promise<void>;
   submitPost: (input: SubmitInput) => Promise<string>;
@@ -95,6 +124,19 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
   const [votes, setVotes] = useState<Record<string, VoteState>>({});
   const [error, setError] = useState<string | null>(null);
   const [demoState, setDemoState] = useState<DemoState | null>(null);
+  const [feedHasMore, setFeedHasMore] = useState(false);
+  const [feedLoadingMore, setFeedLoadingMore] = useState(false);
+  const [commentsLoading, setCommentsLoading] = useState<Record<string, boolean>>({});
+
+  const userRef = useRef(user);
+  const feedQueryRef = useRef<FeedQuery>({ sort: "hot", tag: "All" });
+  const feedPageRef = useRef(0);
+  const loadedCommentPostsRef = useRef(new Set<string>());
+  const loadingCommentPostsRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   const applyDemo = useCallback(async (state: DemoState) => {
     setDemoState(state);
@@ -102,88 +144,83 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
     setComments(state.comments);
     setVotes(state.votes);
     setPosts(await resolveDemoMediaUrls(state.posts));
+    setFeedHasMore(false);
   }, []);
 
-  const refreshLive = useCallback(async () => {
+  const fetchSessionUser = useCallback(async (): Promise<SessionUser | null> => {
     const supabase = createClient();
     const {
       data: { user: authUser },
     } = await supabase.auth.getUser();
 
-    let sessionUser: SessionUser | null = null;
-    if (authUser) {
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("id, handle, display_name, role")
-        .eq("id", authUser.id)
-        .maybeSingle();
-      if (profile) {
-        sessionUser = mapProfile({ ...profile, email: authUser.email });
-      }
-    }
-    setUser(sessionUser);
-
-    const postsQuery = supabase
-      .from("posts")
-      .select("*, profiles:author_id(handle)")
-      .order("created_at", { ascending: false });
-
-    const { data: postRows, error: postError } = sessionUser?.role === "admin"
-      ? await postsQuery
-      : await postsQuery.eq("status", "published");
-    if (postError) throw postError;
-
-    const mappedPosts: Post[] = (postRows ?? []).map((row) => ({
-      id: row.id,
-      author_id: row.author_id,
-      title: row.title,
-      media_url: row.media_url,
-      media_type: row.media_type,
-      mime_type: row.mime_type,
-      tag: row.tag,
-      score: row.score,
-      upvotes: row.upvotes,
-      downvotes: row.downvotes,
-      comment_count: row.comment_count,
-      status: row.status,
-      created_at: row.created_at,
-      author_handle: Array.isArray(row.profiles) ? row.profiles[0]?.handle : row.profiles?.handle,
-    }));
-    setPosts(mappedPosts);
-
-    const commentsQuery = supabase
-      .from("comments")
-      .select("*, profiles:author_id(handle)")
-      .order("created_at", { ascending: true });
-    const { data: commentRows, error: commentError } = sessionUser?.role === "admin"
-      ? await commentsQuery
-      : await commentsQuery.eq("status", "published");
-    if (commentError) throw commentError;
-
-    setComments(
-      (commentRows ?? []).map((row) => ({
-        id: row.id,
-        post_id: row.post_id,
-        parent_id: row.parent_id,
-        author_id: row.author_id,
-        body: row.body,
-        status: row.status,
-        created_at: row.created_at,
-        author_handle: Array.isArray(row.profiles) ? row.profiles[0]?.handle : row.profiles?.handle,
-      })),
-    );
-
-    if (sessionUser) {
-      const { data: voteRows } = await supabase.from("votes").select("post_id, value").eq("user_id", sessionUser.id);
-      const nextVotes: Record<string, VoteState> = {};
-      for (const vote of voteRows ?? []) {
-        nextVotes[vote.post_id] = vote.value as VoteState;
-      }
-      setVotes(nextVotes);
-    } else {
-      setVotes({});
-    }
+    if (!authUser) return null;
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("id, handle, display_name, role")
+      .eq("id", authUser.id)
+      .maybeSingle();
+    if (!profile) return null;
+    return mapProfile({ ...profile, email: authUser.email });
   }, []);
+
+  const fetchLiveFeedPage = useCallback(
+    async (query: FeedQuery, pageIndex: number, sessionUser: SessionUser | null) => {
+      const supabase = createClient();
+      const spec = liveFeedQuery({
+        sort: query.sort,
+        tag: query.tag,
+        pageIndex,
+        includeHidden: sessionUser?.role === "admin",
+      });
+
+      let postsQuery = supabase.from("posts").select("*, profiles:author_id(handle)");
+      if (!spec.includeHidden) {
+        postsQuery = postsQuery.eq("status", "published");
+      }
+      if (spec.includeVideoMedia) {
+        postsQuery = postsQuery.or("tag.eq.Video,media_type.eq.video");
+      } else if (spec.tag) {
+        postsQuery = postsQuery.eq("tag", spec.tag);
+      }
+      for (const order of spec.orders) {
+        postsQuery = postsQuery.order(order.column, { ascending: order.ascending });
+      }
+      const { data: postRows, error: postError } = await postsQuery.range(spec.from, spec.to);
+      if (postError) throw postError;
+      return (postRows ?? []).map((row) => mapPostRow(row));
+    },
+    [],
+  );
+
+  const fetchVotes = useCallback(async (sessionUser: SessionUser | null) => {
+    if (!sessionUser) {
+      setVotes({});
+      return;
+    }
+    const supabase = createClient();
+    const { data: voteRows } = await supabase.from("votes").select("post_id, value").eq("user_id", sessionUser.id);
+    const nextVotes: Record<string, VoteState> = {};
+    for (const vote of voteRows ?? []) {
+      nextVotes[vote.post_id] = vote.value as VoteState;
+    }
+    setVotes(nextVotes);
+  }, []);
+
+  const refreshLive = useCallback(async () => {
+    const sessionUser = await fetchSessionUser();
+    setUser(sessionUser);
+    userRef.current = sessionUser;
+
+    const page = await fetchLiveFeedPage(feedQueryRef.current, 0, sessionUser);
+    setPosts(dedupePostsById(page));
+    feedPageRef.current = 0;
+    setFeedHasMore(pageHasMore(page.length));
+    setComments([]);
+    loadedCommentPostsRef.current = new Set();
+    loadingCommentPostsRef.current = new Set();
+    setCommentsLoading({});
+    await fetchVotes(sessionUser);
+  }, [fetchLiveFeedPage, fetchSessionUser, fetchVotes]);
 
   const refresh = useCallback(async () => {
     setError(null);
@@ -199,6 +236,116 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       setReady(true);
     }
   }, [applyDemo, demoMode, refreshLive]);
+
+  const setFeedQuery = useCallback(
+    async (query: FeedQuery) => {
+      feedQueryRef.current = query;
+      if (demoMode) return;
+      setError(null);
+      setReady(false);
+      try {
+        const page = await fetchLiveFeedPage(query, 0, userRef.current);
+        setPosts(dedupePostsById(page));
+        feedPageRef.current = 0;
+        setFeedHasMore(pageHasMore(page.length));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not load chuurch.");
+      } finally {
+        setReady(true);
+      }
+    },
+    [demoMode, fetchLiveFeedPage],
+  );
+
+  const loadMorePosts = useCallback(async () => {
+    if (demoMode || feedLoadingMore || !feedHasMore) return;
+    setFeedLoadingMore(true);
+    setError(null);
+    try {
+      const nextPage = feedPageRef.current + 1;
+      const page = await fetchLiveFeedPage(feedQueryRef.current, nextPage, userRef.current);
+      setPosts((current) => appendFeedPage(current, page));
+      feedPageRef.current = nextPage;
+      setFeedHasMore(pageHasMore(page.length));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load more memes.");
+    } finally {
+      setFeedLoadingMore(false);
+    }
+  }, [demoMode, feedHasMore, feedLoadingMore, fetchLiveFeedPage]);
+
+  const loadPost = useCallback(
+    async (postId: string) => {
+      const existing = posts.find((post) => post.id === postId);
+      if (existing) return existing;
+      if (demoMode) return null;
+
+      const supabase = createClient();
+      const { data, error: postError } = await supabase
+        .from("posts")
+        .select("*, profiles:author_id(handle)")
+        .eq("id", postId)
+        .maybeSingle();
+      if (postError) throw postError;
+      if (!data) return null;
+      const mapped = mapPostRow(data);
+      setPosts((current) => appendFeedPage(current, [mapped]));
+      return mapped;
+    },
+    [demoMode, posts],
+  );
+
+  const loadComments = useCallback(
+    async (postId: string) => {
+      if (
+        !shouldFetchPostComments({
+          demoMode,
+          loadedPostIds: loadedCommentPostsRef.current,
+          loadingPostIds: loadingCommentPostsRef.current,
+          postId,
+        })
+      ) {
+        return;
+      }
+
+      loadingCommentPostsRef.current.add(postId);
+      setCommentsLoading((current) => ({ ...current, [postId]: true }));
+      try {
+        const supabase = createClient();
+        let commentsQuery = supabase
+          .from("comments")
+          .select("*, profiles:author_id(handle)")
+          .eq("post_id", postId)
+          .order("created_at", { ascending: true });
+        if (userRef.current?.role !== "admin") {
+          commentsQuery = commentsQuery.eq("status", "published");
+        }
+        const { data: commentRows, error: commentError } = await commentsQuery;
+        if (commentError) throw commentError;
+        const mapped = (commentRows ?? []).map((row) => mapCommentRow(row));
+        setComments((current) => mergeCommentsForPost(current, postId, mapped));
+        const count = publishedCommentCount(mapped, postId);
+        setPosts((current) =>
+          current.map((post) => (post.id === postId ? { ...post, comment_count: count } : post)),
+        );
+        loadedCommentPostsRef.current.add(postId);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not load comments.");
+      } finally {
+        loadingCommentPostsRef.current.delete(postId);
+        setCommentsLoading((current) => ({ ...current, [postId]: false }));
+      }
+    },
+    [demoMode],
+  );
+
+  const reloadPostComments = useCallback(
+    async (postId: string) => {
+      loadedCommentPostsRef.current.delete(postId);
+      await loadComments(postId);
+    },
+    [loadComments],
+  );
 
   useEffect(() => {
     if (!hydrated) return;
@@ -233,6 +380,7 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       const sessionUser = requireUser();
       const supabase = createClient();
       const current = votes[postId] ?? 0;
+      const next = nextVote(current, value);
       if (current === value) {
         const { error: deleteError } = await supabase
           .from("votes")
@@ -248,9 +396,17 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
         });
         if (upsertError) throw upsertError;
       }
-      await refreshLive();
+      setVotes((prev) => {
+        const updated = { ...prev };
+        if (next === 0) delete updated[postId];
+        else updated[postId] = next;
+        return updated;
+      });
+      setPosts((prev) =>
+        prev.map((post) => (post.id === postId ? { ...post, ...applyVoteDelta(post, current, next) } : post)),
+      );
     },
-    [applyDemo, demoMode, demoState, refreshLive, requireUser, votes],
+    [applyDemo, demoMode, demoState, requireUser, votes],
   );
 
   const addComment = useCallback(
@@ -270,9 +426,9 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
         body: body.trim(),
       });
       if (insertError) throw insertError;
-      await refreshLive();
+      await reloadPostComments(postId);
     },
-    [applyDemo, demoMode, demoState, refreshLive, requireUser],
+    [applyDemo, demoMode, demoState, reloadPostComments, requireUser],
   );
 
   const submitPost = useCallback(
@@ -316,10 +472,13 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
         .select("id")
         .single();
       if (insertError) throw insertError;
-      await refreshLive();
+      const page = await fetchLiveFeedPage(feedQueryRef.current, 0, sessionUser);
+      setPosts(dedupePostsById(page));
+      feedPageRef.current = 0;
+      setFeedHasMore(pageHasMore(page.length));
       return inserted.id as string;
     },
-    [applyDemo, demoMode, demoState, refreshLive, requireUser],
+    [applyDemo, demoMode, demoState, fetchLiveFeedPage, requireUser],
   );
 
   const hidePost = useCallback(
@@ -332,9 +491,14 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       const supabase = createClient();
       const { error: updateError } = await supabase.from("posts").update({ status: "hidden" }).eq("id", postId);
       if (updateError) throw updateError;
-      await refreshLive();
+      setPosts((current) => {
+        if (userRef.current?.role === "admin") {
+          return current.map((post) => (post.id === postId ? { ...post, status: "hidden" } : post));
+        }
+        return current.filter((post) => post.id !== postId);
+      });
     },
-    [applyDemo, demoMode, demoState, refreshLive],
+    [applyDemo, demoMode, demoState],
   );
 
   const deletePost = useCallback(
@@ -345,11 +509,24 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
         return;
       }
       const supabase = createClient();
-      const { error: deleteError } = await supabase.from("posts").delete().eq("id", postId);
-      if (deleteError) throw deleteError;
-      await refreshLive();
+      let mediaUrl = posts.find((post) => post.id === postId)?.media_url ?? null;
+      if (!mediaUrl) {
+        const { data } = await supabase.from("posts").select("media_url").eq("id", postId).maybeSingle();
+        mediaUrl = data?.media_url ?? null;
+      }
+      await deletePostAndCleanupStorage({
+        mediaUrl,
+        deleteRow: async () => {
+          const { error: deleteError } = await supabase.from("posts").delete().eq("id", postId);
+          if (deleteError) throw deleteError;
+        },
+        removeObject: async (path) => supabase.storage.from("memes").remove([path]),
+      });
+      setPosts((current) => current.filter((post) => post.id !== postId));
+      setComments((current) => current.filter((comment) => comment.post_id !== postId));
+      loadedCommentPostsRef.current.delete(postId);
     },
-    [applyDemo, demoMode, demoState, refreshLive],
+    [applyDemo, demoMode, demoState, posts],
   );
 
   const hideComment = useCallback(
@@ -359,12 +536,13 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
         await applyDemo(setDemoCommentStatus(state, commentId, "hidden" as ContentStatus));
         return;
       }
+      const target = comments.find((comment) => comment.id === commentId);
       const supabase = createClient();
       const { error: updateError } = await supabase.from("comments").update({ status: "hidden" }).eq("id", commentId);
       if (updateError) throw updateError;
-      await refreshLive();
+      if (target) await reloadPostComments(target.post_id);
     },
-    [applyDemo, demoMode, demoState, refreshLive],
+    [applyDemo, comments, demoMode, demoState, reloadPostComments],
   );
 
   const deleteComment = useCallback(
@@ -374,12 +552,13 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
         await applyDemo(deleteDemoComment(state, commentId));
         return;
       }
+      const target = comments.find((comment) => comment.id === commentId);
       const supabase = createClient();
       const { error: deleteError } = await supabase.from("comments").delete().eq("id", commentId);
       if (deleteError) throw deleteError;
-      await refreshLive();
+      if (target) await reloadPostComments(target.post_id);
     },
-    [applyDemo, demoMode, demoState, refreshLive],
+    [applyDemo, comments, demoMode, demoState, reloadPostComments],
   );
 
   const signInWithPassword = useCallback(async (email: string, password: string) => {
@@ -436,7 +615,14 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       comments,
       votes,
       error,
+      feedHasMore,
+      feedLoadingMore,
+      commentsLoading,
       refresh,
+      setFeedQuery,
+      loadMorePosts,
+      loadPost,
+      loadComments,
       vote,
       addComment,
       submitPost,
@@ -459,7 +645,14 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       comments,
       votes,
       error,
+      feedHasMore,
+      feedLoadingMore,
+      commentsLoading,
       refresh,
+      setFeedQuery,
+      loadMorePosts,
+      loadPost,
+      loadComments,
       vote,
       addComment,
       submitPost,

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { IMAGE_MAX_BYTES, VIDEO_MAX_BYTES, validateMediaFile } from "../lib/media.ts";
+import {
+  IMAGE_MAX_BYTES,
+  shouldPlayVisibleVideo,
+  VIDEO_AUTOPLAY_THRESHOLD,
+  VIDEO_MAX_BYTES,
+  validateMediaFile,
+} from "../lib/media.ts";
 
 describe("media validation", () => {
   it("accepts jpg, png, gif, and webp within 10 MB", () => {
@@ -44,5 +50,14 @@ describe("media validation", () => {
     const result = validateMediaFile({ name: "archive.MP4", type: "", size: 2048 });
     assert.equal(result.ok, true);
     if (result.ok) assert.equal(result.mimeType, "video/mp4");
+  });
+});
+
+describe("viewport video playback", () => {
+  it("autoplays only when at least half of the MP4 is visible", () => {
+    assert.equal(VIDEO_AUTOPLAY_THRESHOLD, 0.5);
+    assert.equal(shouldPlayVisibleVideo(0.49), false);
+    assert.equal(shouldPlayVisibleVideo(0.5), true);
+    assert.equal(shouldPlayVisibleVideo(1), true);
   });
 });

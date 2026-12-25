@@ -71,6 +71,15 @@ export function validateMediaFile(file: MediaValidationInput): MediaValidationRe
   };
 }
 
+export const VIDEO_AUTOPLAY_THRESHOLD = 0.5;
+
+export function shouldPlayVisibleVideo(
+  intersectionRatio: number,
+  threshold = VIDEO_AUTOPLAY_THRESHOLD,
+): boolean {
+  return intersectionRatio >= threshold;
+}
+
 export function extensionForMime(mimeType: string): string {
   switch (mimeType) {
     case "image/jpeg":

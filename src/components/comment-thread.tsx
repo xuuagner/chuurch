@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { buildCommentTree } from "@/lib/comments";
+import { buildCommentTree, commentsForPost } from "@/lib/comments";
 import type { CommentNode } from "@/lib/types";
 import { useChuurch } from "./chuurch-provider";
 import { AdminActions } from "./admin-actions";
@@ -96,9 +96,16 @@ function CommentItem({ node, postId }: { node: CommentNode; postId: string }) {
 }
 
 export function CommentThread({ postId }: { postId: string }) {
-  const { comments, user } = useChuurch();
+  const { comments, user, demoMode, loadComments, commentsLoading } = useChuurch();
+  const loading = Boolean(commentsLoading[postId]);
+
+  useEffect(() => {
+    if (demoMode) return;
+    void loadComments(postId);
+  }, [demoMode, loadComments, postId]);
+
   const tree = buildCommentTree(
-    comments.filter((comment) => comment.post_id === postId),
+    commentsForPost(comments, postId),
     user?.role === "admin",
   );
 
@@ -107,7 +114,8 @@ export function CommentThread({ postId }: { postId: string }) {
       <h2 className="text-lg font-semibold text-[var(--text)]">Comments</h2>
       <Composer postId={postId} parentId={null} />
       <div className="mt-5 flex flex-col gap-3">
-        {tree.length === 0 ? (
+        {loading ? <p className="text-sm text-[var(--muted)]">Loading comments…</p> : null}
+        {!loading && tree.length === 0 ? (
           <p className="text-sm text-[var(--muted)]">No comments yet. Start the thread.</p>
         ) : (
           tree.map((node) => <CommentItem key={node.id} node={node} postId={postId} />)
