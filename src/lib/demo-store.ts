@@ -3,7 +3,7 @@ import { DEMO_ADMIN, DEMO_COMMENTS, DEMO_GUEST, DEMO_POSTS } from "./demo-data";
 import type { Comment, ContentStatus, Post, SessionUser, Tag } from "./types";
 import { extensionForMime } from "./media";
 
-const STATE_KEY = "chuurch-demo-v1";
+const STATE_KEY = "chuurch-demo-v2";
 const MEDIA_DB = "chuurch-demo-media";
 const MEDIA_STORE = "files";
 
