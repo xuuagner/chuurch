@@ -64,19 +64,29 @@ Storage allowlist: `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `video/
 
 ## Bulk archive import
 
-Drop a folder of old saved memes (JPG, PNG, GIF, WebP, MP4) and import them in one command:
+Drop a folder of saved memes (JPG, PNG, GIF, WebP, MP4) and import them from any device. The importer walks subfolders, strips image metadata, and keys Storage objects by content hash so a re-run never creates duplicate posts.
+
+Preview the plan offline (no Supabase keys required):
 
 ```bash
-node scripts/bulk-import.mjs ./old-memes --tag Archive
+node scripts/bulk-import.mjs ./old-memes --dry-run --tags archive
 ```
 
-The script reads `.env.local` when present, uploads each file to the `memes` bucket, and inserts a published `posts` row. Optional flags:
+Live import (reads `.env.local` when present):
 
-- `--author <profile-uuid>` to choose the owner. Defaults to the first admin profile, or `IMPORT_AUTHOR_ID`.
-- `--tag Classic|Video|Gaming|Tech|Chaos|Archive`
-- `--dry-run` to list files without uploading
+```bash
+node scripts/bulk-import.mjs ./old-memes --author-handle xuuagner --tags archive
+```
 
-MP4 files tagged `Archive` are stored as `Video` so they appear in the Video filter.
+Subfolder names become lowercase tags (`funny/space/meme.jpg` → `funny`, `space`) and merge with `--tags`. `posts.tag` stays one of Classic, Video, Gaming, Tech, Chaos, or Archive: a matching folder/CLI tag wins, otherwise videos use `Video` and images use `Archive`. `--tag` still overrides that schema tag.
+
+Other flags:
+
+- `--author-handle <handle>` or `--author-id <uuid>` (`--author` is an alias for the UUID). Defaults to `IMPORT_AUTHOR_ID`, then handle `xuuagner`, then the first admin profile.
+- `--manifest <path>` to choose the JSON skip list. Default: `<folder>/.chuurch-import-manifest.json`.
+- `--dry-run` prints scanned counts, planned uploads (title, media type, tags, hash prefix, size), duplicates, skipped files, and warnings.
+
+Storage paths are `<authorId>/<sha256>.<ext>` in the `memes` bucket. Images are hashed after EXIF/metadata stripping. Live runs also skip hashes already present on `posts.media_url`. Transient upload/insert failures retry with backoff; if the DB insert fails after upload, the Storage object is deleted.
 
 ## Demo media
 

@@ -1,0 +1,20 @@
+export function toPosixPath(value: string): string;
+export function splitPathSegments(value: string): string[];
+export function isHiddenName(name: string): boolean;
+export function isHiddenRelativePath(relativePath: string): boolean;
+export function extensionOf(filePath: string): string;
+export function mimeFromPath(filePath: string): string | null;
+export function normalizeTag(value: string): string;
+export function uniqueTags(tags: string[]): string[];
+export function tagsFromRelativePath(relativePath: string): string[];
+export function mergeTags(folderTags: string[], cliTags: string[]): string[];
+export function parseCliTags(value: string): string[];
+export function schemaTagForPost(options: {
+  mediaType: string;
+  derivedTags?: string[];
+  explicitTag?: string;
+}): string;
+export function titleFromFilename(filename: string): string;
+export function storageObjectPath(authorId: string, sha256: string, mimeType: string): string;
+export function mediaUrlContainsHash(mediaUrl: string, sha256: string): boolean;
+export function relativeFromRoot(rootDir: string, filePath: string): string;
