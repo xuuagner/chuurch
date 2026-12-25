@@ -2,50 +2,60 @@
 /**
  * Bulk-upload a folder of saved memes into Supabase Storage + posts.
  *
- * Usage:
- *   SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... node scripts/bulk-import.mjs ./old-memes --tag Archive
+ * Dry-run works offline:
+ *   node scripts/bulk-import.mjs ./old-memes --dry-run
  *
- * Optional:
- *   --author <profile-uuid>
- *   --tag Classic|Video|Gaming|Tech|Chaos|Archive
- *   --dry-run
+ * Live import:
+ *   SUPABASE_SERVICE_ROLE_KEY=... node scripts/bulk-import.mjs ./old-memes --author-handle xuuagner
  */
 
 import { createClient } from "@supabase/supabase-js";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-
-const IMAGE_MAX = 10 * 1024 * 1024;
-const VIDEO_MAX = 25 * 1024 * 1024;
-const MIME_BY_EXT = {
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".png": "image/png",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".mp4": "video/mp4",
-};
-const TAGS = new Set(["Classic", "Video", "Gaming", "Tech", "Chaos", "Archive"]);
+import { DEFAULT_AUTHOR_HANDLE } from "./bulk-import/constants.mjs";
+import { importPreparedFile, loadLiveHashes, resolveAuthorId } from "./bulk-import/live.mjs";
+import { recordManifestEntry, saveManifest } from "./bulk-import/manifest.mjs";
+import { parseCliTags } from "./bulk-import/paths.mjs";
+import { formatDryRunSummary, planImport } from "./bulk-import/plan.mjs";
 
 function parseArgs(argv) {
-  const args = { folder: null, tag: "Archive", author: process.env.IMPORT_AUTHOR_ID || "", dryRun: false };
+  const args = {
+    folder: null,
+    tags: [],
+    tag: "",
+    authorId: process.env.IMPORT_AUTHOR_ID || "",
+    authorHandle: process.env.IMPORT_AUTHOR_HANDLE || "",
+    dryRun: false,
+    manifest: "",
+    help: false,
+  };
+
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i];
-    if (value === "--tag") args.tag = argv[++i];
-    else if (value === "--author") args.author = argv[++i];
+    if (value === "--tags") args.tags = parseCliTags(argv[++i]);
+    else if (value === "--tag") args.tag = argv[++i] ?? "";
+    else if (value === "--author-id" || value === "--author") args.authorId = argv[++i] ?? "";
+    else if (value === "--author-handle") args.authorHandle = argv[++i] ?? "";
+    else if (value === "--manifest") args.manifest = argv[++i] ?? "";
     else if (value === "--dry-run") args.dryRun = true;
+    else if (value === "--help" || value === "-h") args.help = true;
     else if (!value.startsWith("-") && !args.folder) args.folder = value;
   }
   return args;
 }
 
-function titleFromFilename(filename) {
-  return path
-    .basename(filename, path.extname(filename))
-    .replace(/[_-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 140) || "Untitled meme";
+function usage() {
+  return `Usage: node scripts/bulk-import.mjs <folder> [options]
+
+Options:
+  --dry-run                 Plan the import offline (no Supabase env vars required)
+  --tags tag1,tag2          Extra lowercase tags merged with subfolder names
+  --tag Classic|Video|...   Optional schema tag override for posts.tag
+  --author-handle <handle>  Attribute posts to this profile handle (default: xuuagner)
+  --author-id <uuid>        Attribute posts to this profile UUID
+  --author <uuid>           Alias for --author-id
+  --manifest <path>         JSON manifest path (default: <folder>/.chuurch-import-manifest.json)
+`;
 }
 
 async function loadEnvFile() {
@@ -66,100 +76,97 @@ async function loadEnvFile() {
   }
 }
 
-async function main() {
-  await loadEnvFile();
-  const args = parseArgs(process.argv.slice(2));
-  if (!args.folder) {
-    console.error("Usage: node scripts/bulk-import.mjs <folder> [--tag Archive] [--author <uuid>] [--dry-run]");
-    process.exit(1);
-  }
-  if (!TAGS.has(args.tag)) {
-    console.error(`Unknown tag: ${args.tag}`);
-    process.exit(1);
-  }
-
+function requireLiveEnv() {
   const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !serviceKey) {
-    console.error("Set NEXT_PUBLIC_SUPABASE_URL (or SUPABASE_URL) and SUPABASE_SERVICE_ROLE_KEY.");
-    process.exit(1);
+    throw new Error("Set NEXT_PUBLIC_SUPABASE_URL (or SUPABASE_URL) and SUPABASE_SERVICE_ROLE_KEY.");
+  }
+  return { url, serviceKey };
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help || !args.folder) {
+    console.log(usage());
+    process.exit(args.help ? 0 : 1);
   }
 
   const folder = path.resolve(args.folder);
-  const entries = await readdir(folder);
-  const files = [];
-  for (const entry of entries) {
-    const full = path.join(folder, entry);
-    const info = await stat(full);
-    if (!info.isFile()) continue;
-    const ext = path.extname(entry).toLowerCase();
-    const mime = MIME_BY_EXT[ext];
-    if (!mime) continue;
-    const max = mime.startsWith("video/") ? VIDEO_MAX : IMAGE_MAX;
-    if (info.size > max) {
-      console.warn(`Skipping ${entry}: exceeds ${mime.startsWith("video/") ? "25 MB" : "10 MB"}`);
-      continue;
-    }
-    files.push({ full, entry, mime, size: info.size });
-  }
+  const cliTags = [...args.tags];
+  if (args.tag) cliTags.push(args.tag);
 
-  if (files.length === 0) {
-    console.error("No JPG, PNG, GIF, WebP, or MP4 files found.");
-    process.exit(1);
-  }
-
-  const supabase = createClient(url, serviceKey, { auth: { persistSession: false } });
-  let authorId = args.author;
-  if (!authorId) {
-    const { data: admin } = await supabase.from("profiles").select("id").eq("role", "admin").limit(1).maybeSingle();
-    authorId = admin?.id;
-  }
-  if (!authorId) {
-    console.error("No author found. Pass --author <profile-uuid> or promote an admin profile first.");
-    process.exit(1);
-  }
-
-  console.log(`Importing ${files.length} file(s) as ${authorId} with tag ${args.tag}${args.dryRun ? " (dry run)" : ""}`);
-
-  for (const file of files) {
-    const mediaType = file.mime.startsWith("video/") ? "video" : "image";
-    const tag = mediaType === "video" && args.tag === "Archive" ? "Video" : args.tag;
-    const objectPath = `${authorId}/${crypto.randomUUID()}${path.extname(file.entry).toLowerCase()}`;
-    const title = titleFromFilename(file.entry);
-
-    if (args.dryRun) {
-      console.log(`would import ${file.entry} -> ${title} [${tag}]`);
-      continue;
-    }
-
-    const buffer = await readFile(file.full);
-    const { error: uploadError } = await supabase.storage.from("memes").upload(objectPath, buffer, {
-      contentType: file.mime,
-      upsert: false,
+  if (args.dryRun) {
+    const plan = await planImport({
+      folder,
+      cliTags,
+      explicitTag: args.tag,
+      manifestPath: args.manifest || undefined,
+      probeCodec: true,
     });
-    if (uploadError) {
-      console.error(`Upload failed for ${file.entry}: ${uploadError.message}`);
-      continue;
-    }
-
-    const { data: publicUrl } = supabase.storage.from("memes").getPublicUrl(objectPath);
-    const { error: insertError } = await supabase.from("posts").insert({
-      author_id: authorId,
-      title,
-      media_url: publicUrl.publicUrl,
-      media_type: mediaType,
-      mime_type: file.mime,
-      tag,
-    });
-    if (insertError) {
-      console.error(`Insert failed for ${file.entry}: ${insertError.message}`);
-      continue;
-    }
-    console.log(`imported ${file.entry}`);
+    process.stdout.write(formatDryRunSummary(plan));
+    return;
   }
+
+  await loadEnvFile();
+  const { url, serviceKey } = requireLiveEnv();
+  const supabase = createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const liveHashes = await loadLiveHashes(supabase);
+  const plan = await planImport({
+    folder,
+    cliTags,
+    explicitTag: args.tag,
+    manifestPath: args.manifest || undefined,
+    liveHashes,
+    probeCodec: true,
+  });
+
+  const authorId = await resolveAuthorId(supabase, {
+    authorId: args.authorId,
+    authorHandle: args.authorHandle,
+    fallbackHandle: DEFAULT_AUTHOR_HANDLE,
+  });
+
+  console.log(
+    `Importing ${plan.planned.length} file(s) as ${authorId}` +
+      `${plan.skippedDuplicates.length ? `, skipping ${plan.skippedDuplicates.length} duplicate(s)` : ""}`,
+  );
+
+  let imported = 0;
+  let failed = 0;
+  for (const prepared of plan.planned) {
+    try {
+      const result = await importPreparedFile({ supabase, authorId, prepared });
+      recordManifestEntry(plan.manifest, prepared.sha256, {
+        relativePath: prepared.relativePath,
+        title: prepared.title,
+        mediaUrl: result.mediaUrl,
+        objectPath: result.objectPath,
+        postId: result.postId,
+      });
+      await saveManifest(plan.manifestPath, plan.manifest);
+      imported += 1;
+      console.log(`imported ${prepared.relativePath} -> ${prepared.sha256.slice(0, 12)}`);
+    } catch (error) {
+      failed += 1;
+      console.error(`failed ${prepared.relativePath}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  if (plan.warnings.length > 0) {
+    for (const warning of plan.warnings) console.warn(`warning: ${warning}`);
+  }
+
+  console.log(
+    `Done. imported=${imported} failed=${failed} duplicates=${plan.skippedDuplicates.length} skipped=${plan.skippedInvalid.length}`,
+  );
+  if (failed > 0) process.exit(1);
 }
 
 main().catch((error) => {
-  console.error(error);
+  console.error(error instanceof Error ? error.message : error);
   process.exit(1);
 });
