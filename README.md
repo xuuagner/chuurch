@@ -15,7 +15,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The feed uses curated sample memes, including SVG/PNG images and a looping MP4. Voting, commenting, nested replies, and submitting all work against local sample data. A dismissible banner notes that Supabase keys are not connected yet.
+Open [http://localhost:3000](http://localhost:3000). The feed uses 14 starter meme and media posts from `public/demo-memes/`. Voting, commenting, nested replies, and submitting all work against local sample data. A dismissible banner notes that Supabase keys are not connected yet. MP4 upload, muted auto-loop playback, and the mute toggle stay available for videos you add later.
 
 Useful scripts:
 
@@ -72,11 +72,7 @@ MP4 files tagged `Archive` are stored as `Video` so they appear in the Video fil
 
 ## Demo media
 
-Sample assets live in `public/demo/`. To regenerate the looping MP4 (requires ffmpeg):
-
-```bash
-node scripts/generate-demo-media.mjs
-```
+Starter images live in `public/demo-memes/`. The demo feed is image posts for now. MP4 files still upload through Submit, play muted on auto-loop with a mute toggle, and import through `scripts/bulk-import.mjs`.
 
 ## License
 

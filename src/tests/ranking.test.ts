@@ -9,9 +9,9 @@ function post(partial: Partial<Post> & Pick<Post, "id" | "score" | "created_at">
   return {
     author_id: "a",
     title: partial.id,
-    media_url: "/demo/classic-build.png",
+    media_url: "/demo-memes/01-tigers-frosted-flakes.jpg",
     media_type: "image",
-    mime_type: "image/png",
+    mime_type: "image/jpeg",
     tag: "Classic",
     upvotes: Math.max(partial.score, 0),
     downvotes: 0,
