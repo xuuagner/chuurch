@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { shouldPlayVisibleVideo, VIDEO_AUTOPLAY_THRESHOLD } from "@/lib/media";
 
 export function MediaPlayer({
   src,
@@ -14,11 +15,47 @@ export function MediaPlayer({
   const videoRef = useRef<HTMLVideoElement>(null);
   const [muted, setMuted] = useState(true);
 
+  useEffect(() => {
+    if (mediaType !== "video") return;
+    const video = videoRef.current;
+    if (!video) return;
+
+    const syncPlayback = (ratio: number) => {
+      if (shouldPlayVisibleVideo(ratio)) {
+        void video.play().catch(() => {
+          // Autoplay can be blocked until the user interacts with the page.
+        });
+      } else {
+        video.pause();
+      }
+    };
+
+    if (typeof IntersectionObserver === "undefined") {
+      syncPlayback(1);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        syncPlayback(entry?.intersectionRatio ?? 0);
+      },
+      { threshold: VIDEO_AUTOPLAY_THRESHOLD },
+    );
+    observer.observe(video);
+    return () => {
+      observer.disconnect();
+      video.pause();
+    };
+  }, [mediaType, src]);
+
   if (mediaType === "image") {
     return (
       <img
         src={src}
         alt={title}
+        loading="lazy"
+        decoding="async"
         className="mx-auto block h-auto max-h-[52vh] w-full max-w-full bg-[var(--bg)] object-contain"
       />
     );
@@ -30,7 +67,6 @@ export function MediaPlayer({
         ref={videoRef}
         src={src}
         className="mx-auto block h-auto max-h-[52vh] w-full max-w-full object-contain"
-        autoPlay
         muted={muted}
         loop
         playsInline
