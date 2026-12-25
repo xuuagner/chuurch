@@ -10,7 +10,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { isSupabaseConfigured } from "@/lib/config";
+import { authCallbackUrl, validatePasswordSignIn, validatePasswordSignUp } from "@/lib/auth";
+import { getRuntimeMode } from "@/lib/config";
+import { runPasskeyRegistration, runPasskeySignIn, type PasskeyCeremonyResult } from "@/lib/passkeys";
 import {
   mapCommentRow,
   mergeCommentsForPost,
@@ -68,6 +70,7 @@ type FeedQuery = {
 type ChuurchContextValue = {
   ready: boolean;
   demoMode: boolean;
+  configMissing: boolean;
   user: SessionUser | null;
   posts: Post[];
   comments: Comment[];
@@ -91,6 +94,8 @@ type ChuurchContextValue = {
   signInWithPassword: (email: string, password: string) => Promise<void>;
   signUpWithPassword: (email: string, password: string) => Promise<void>;
   signInWithMagicLink: (email: string) => Promise<void>;
+  signInWithPasskey: () => Promise<PasskeyCeremonyResult>;
+  registerPasskey: () => Promise<PasskeyCeremonyResult>;
   signOut: () => Promise<void>;
   enterDemo: (role: "user" | "admin") => void;
   resetDemo: () => Promise<void>;
@@ -115,9 +120,12 @@ function mapProfile(row: {
 }
 
 export function ChuurchProvider({ children }: { children: ReactNode }) {
-  const demoMode = !isSupabaseConfigured();
+  const runtimeMode = getRuntimeMode();
+  const demoMode = runtimeMode === "demo";
+  const liveMode = runtimeMode === "live";
+  const configMissing = runtimeMode === "misconfigured";
   const hydrated = useHydrated();
-  const [ready, setReady] = useState(demoMode);
+  const [ready, setReady] = useState(demoMode || configMissing);
   const [user, setUser] = useState<SessionUser | null>(demoMode ? DEMO_GUEST : null);
   const [posts, setPosts] = useState<Post[]>(demoMode ? DEMO_POSTS : []);
   const [comments, setComments] = useState<Comment[]>(demoMode ? DEMO_COMMENTS : []);
@@ -225,6 +233,9 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     setError(null);
     try {
+      if (configMissing) {
+        return;
+      }
       if (demoMode) {
         await applyDemo(loadDemoState());
       } else {
@@ -235,12 +246,12 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
     } finally {
       setReady(true);
     }
-  }, [applyDemo, demoMode, refreshLive]);
+  }, [applyDemo, configMissing, demoMode, refreshLive]);
 
   const setFeedQuery = useCallback(
     async (query: FeedQuery) => {
       feedQueryRef.current = query;
-      if (demoMode) return;
+      if (!liveMode) return;
       setError(null);
       setReady(false);
       try {
@@ -254,11 +265,11 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
         setReady(true);
       }
     },
-    [demoMode, fetchLiveFeedPage],
+    [fetchLiveFeedPage, liveMode],
   );
 
   const loadMorePosts = useCallback(async () => {
-    if (demoMode || feedLoadingMore || !feedHasMore) return;
+    if (!liveMode || feedLoadingMore || !feedHasMore) return;
     setFeedLoadingMore(true);
     setError(null);
     try {
@@ -272,13 +283,13 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
     } finally {
       setFeedLoadingMore(false);
     }
-  }, [demoMode, feedHasMore, feedLoadingMore, fetchLiveFeedPage]);
+  }, [feedHasMore, feedLoadingMore, fetchLiveFeedPage, liveMode]);
 
   const loadPost = useCallback(
     async (postId: string) => {
       const existing = posts.find((post) => post.id === postId);
       if (existing) return existing;
-      if (demoMode) return null;
+      if (!liveMode) return null;
 
       const supabase = createClient();
       const { data, error: postError } = await supabase
@@ -292,14 +303,14 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       setPosts((current) => appendFeedPage(current, [mapped]));
       return mapped;
     },
-    [demoMode, posts],
+    [liveMode, posts],
   );
 
   const loadComments = useCallback(
     async (postId: string) => {
       if (
         !shouldFetchPostComments({
-          demoMode,
+          demoMode: !liveMode,
           loadedPostIds: loadedCommentPostsRef.current,
           loadingPostIds: loadingCommentPostsRef.current,
           postId,
@@ -336,7 +347,7 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
         setCommentsLoading((current) => ({ ...current, [postId]: false }));
       }
     },
-    [demoMode],
+    [liveMode],
   );
 
   const reloadPostComments = useCallback(
@@ -355,13 +366,13 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
   }, [hydrated, refresh]);
 
   useEffect(() => {
-    if (demoMode) return;
+    if (!liveMode) return;
     const supabase = createClient();
     const { data } = supabase.auth.onAuthStateChange(() => {
       void refresh();
     });
     return () => data.subscription.unsubscribe();
-  }, [demoMode, refresh]);
+  }, [liveMode, refresh]);
 
   const requireUser = useCallback(() => {
     if (!user) {
@@ -562,6 +573,8 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
   );
 
   const signInWithPassword = useCallback(async (email: string, password: string) => {
+    const validation = validatePasswordSignIn(password);
+    if (!validation.ok) throw new Error(validation.error);
     const supabase = createClient();
     const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
     if (signInError) throw signInError;
@@ -569,11 +582,29 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
   }, [refreshLive]);
 
   const signUpWithPassword = useCallback(async (email: string, password: string) => {
+    const validation = validatePasswordSignUp(email, password);
+    if (!validation.ok) throw new Error(validation.error);
     const supabase = createClient();
-    const { error: signUpError } = await supabase.auth.signUp({ email, password });
+    const { error: signUpError } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { emailRedirectTo: authCallbackUrl(window.location.origin) },
+    });
     if (signUpError) throw signUpError;
     await refreshLive();
   }, [refreshLive]);
+
+  const signInWithPasskey = useCallback(async () => {
+    const supabase = createClient();
+    const result = await runPasskeySignIn(supabase.auth);
+    if (result.ok) await refreshLive();
+    return result;
+  }, [refreshLive]);
+
+  const registerPasskey = useCallback(async () => {
+    const supabase = createClient();
+    return runPasskeyRegistration(supabase.auth);
+  }, []);
 
   const signInWithMagicLink = useCallback(async (email: string) => {
     const supabase = createClient();
@@ -610,6 +641,7 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
     () => ({
       ready,
       demoMode,
+      configMissing,
       user,
       posts,
       comments,
@@ -633,6 +665,8 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       signInWithPassword,
       signUpWithPassword,
       signInWithMagicLink,
+      signInWithPasskey,
+      registerPasskey,
       signOut,
       enterDemo,
       resetDemo,
@@ -640,6 +674,7 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
     [
       ready,
       demoMode,
+      configMissing,
       user,
       posts,
       comments,
@@ -663,6 +698,8 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       signInWithPassword,
       signUpWithPassword,
       signInWithMagicLink,
+      signInWithPasskey,
+      registerPasskey,
       signOut,
       enterDemo,
       resetDemo,

@@ -7,6 +7,7 @@ Ad-free, 9GAG-style meme board and repository. Phase 1 ships a Next.js App Route
 - Next.js (App Router, TypeScript, Tailwind CSS) for Vercel
 - Supabase: PostgreSQL, Auth, Storage, Row-Level Security
 - Local demo mode when `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are unset
+- Production fail-closed configuration error when those keys are missing, unless `NEXT_PUBLIC_ALLOW_DEMO_MODE=true`
 
 ## Local demo
 
@@ -35,8 +36,13 @@ npm run build
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY` (server-only, used by the bulk importer)
-4. In Supabase Auth, enable Email magic links and/or email+password. Add `http://localhost:3000/auth/callback` and your Vercel URL `/auth/callback` to the redirect allow list.
-5. Restart `npm run dev`. Sign in, then submit a meme.
+4. In Supabase Auth, enable Email magic links and/or email+password. Add these redirect URLs:
+   - `http://localhost:3000/auth/callback`
+   - `https://chuurch-drab.vercel.app/auth/callback`
+   - each Vercel preview URL as `https://<preview-host>/auth/callback`
+   Sign-up and magic-link emails redirect to `/auth/callback`. Failures return to `/?auth_error=...`.
+5. To use passkeys, keep Passkey authentication enabled. Set the Relying Party ID to the site host (`chuurch-drab.vercel.app` in production, `localhost` for local live-mode checks) and list the matching origins, including preview URLs you intend to test. Signed-in users can add a passkey from the header; the sign-in page offers **Sign in with Passkey** when the browser supports WebAuthn.
+6. Restart `npm run dev`. Sign in, then submit a meme.
 
 Promote an admin after the first sign-in:
 
@@ -53,7 +59,8 @@ Storage allowlist: `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `video/
 1. Push this repository to GitHub.
 2. Import the project in Vercel. Framework preset: Next.js.
 3. Add the same `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` environment variables. Do not add the service role key to Vercel unless a server job needs it.
-4. Deploy. Until those public keys are set, the production build still serves demo mode.
+4. Deploy. Production fails closed with a configuration error if those public keys are missing. Set `NEXT_PUBLIC_ALLOW_DEMO_MODE=true` only when you intentionally want Demo Mode on a production deployment.
+5. Add the production and preview `/auth/callback` URLs to the Supabase Auth redirect allow list so confirmation and magic-link emails can return to the deployed host.
 
 ## Bulk archive import
 

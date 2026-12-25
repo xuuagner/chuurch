@@ -6,5 +6,9 @@ export function createClient() {
   if (!env) {
     throw new Error("Supabase is not configured");
   }
-  return createBrowserClient(env.url, env.anonKey);
+  return createBrowserClient(env.url, env.anonKey, {
+    auth: {
+      experimental: { passkey: true },
+    },
+  });
 }
