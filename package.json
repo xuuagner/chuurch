@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/tests/*.test.ts"
+    "test": "node --experimental-strip-types --test src/tests/*.test.ts",
+    "test:rls": "node scripts/run-rls-tests.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

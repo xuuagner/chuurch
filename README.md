@@ -23,13 +23,14 @@ Useful scripts:
 npm run typecheck
 npm run lint
 npm test
+npm run test:rls
 npm run build
 ```
 
 ## Connect Supabase
 
 1. Create a Supabase project.
-2. In the SQL editor, run [`supabase/migrations/001_initial_schema.sql`](supabase/migrations/001_initial_schema.sql). That creates `profiles`, `posts`, `votes`, `comments`, vote/comment triggers, the public `memes` storage bucket, and RLS policies.
+2. In the SQL editor, run [`supabase/migrations/001_initial_schema.sql`](supabase/migrations/001_initial_schema.sql), then [`supabase/migrations/002_production_rls.sql`](supabase/migrations/002_production_rls.sql). `001` creates `profiles`, `posts`, `votes`, `comments`, vote/comment triggers, the public `memes` storage bucket, and RLS policies. `002` is additive: it keeps vote and comment counters accurate for ordinary users, blocks forged post fields, locks moderation to admins, adds feed indexes, and fail-closes storage uploads that omit size metadata.
 3. Copy [`.env.example`](.env.example) to `.env.local` and fill in:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
