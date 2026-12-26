@@ -579,3 +579,144 @@ select public.rls_record(
   true,
   'migration applied twice by the runner before this script'
 );
+
+-- ---------------------------------------------------------------------------
+-- Profile avatars (003)
+-- ---------------------------------------------------------------------------
+select public.rls_record(
+  'A0. profiles.avatar_url column exists',
+  exists (
+    select 1
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'profiles'
+      and column_name = 'avatar_url'
+  ),
+  'avatar_url'
+);
+
+select set_config('request.jwt.claim.sub', :'voter_id', false);
+set role authenticated;
+
+do $$
+begin
+  update public.profiles
+  set display_name = 'Voter Prime', avatar_url = null
+  where id = '22222222-2222-2222-2222-222222222222';
+  perform public.rls_record(
+    'A1. user can update own display_name and clear avatar_url',
+    (select display_name = 'Voter Prime' and avatar_url is null
+       from public.profiles
+      where id = '22222222-2222-2222-2222-222222222222'),
+    (select format('display_name=%s avatar_url=%s', display_name, avatar_url)
+       from public.profiles
+      where id = '22222222-2222-2222-2222-222222222222')
+  );
+exception when others then
+  perform public.rls_record('A1. user can update own display_name and clear avatar_url', false, SQLERRM);
+end
+$$;
+
+do $$
+begin
+  update public.profiles
+  set role = 'admin', handle = 'forged'
+  where id = '22222222-2222-2222-2222-222222222222';
+  perform public.rls_record(
+    'A2. user cannot escalate role or forge handle',
+    (select role = 'user' and handle = 'voter'
+       from public.profiles
+      where id = '22222222-2222-2222-2222-222222222222'),
+    (select format('role=%s handle=%s', role, handle)
+       from public.profiles
+      where id = '22222222-2222-2222-2222-222222222222')
+  );
+exception when others then
+  perform public.rls_record(
+    'A2. user cannot escalate role or forge handle',
+    (select role = 'user' from public.profiles where id = '22222222-2222-2222-2222-222222222222'),
+    SQLERRM
+  );
+end
+$$;
+
+do $$
+begin
+  update public.profiles
+  set avatar_url = 'https://example.supabase.co/storage/v1/object/public/avatars/22222222-2222-2222-2222-222222222222/avatar.png'
+  where id = '22222222-2222-2222-2222-222222222222';
+  perform public.rls_record(
+    'A3. user can set avatar_url to own avatars object',
+    (select avatar_url like '%/avatars/22222222-2222-2222-2222-222222222222/avatar.png'
+       from public.profiles
+      where id = '22222222-2222-2222-2222-222222222222'),
+    (select coalesce(avatar_url, 'null') from public.profiles where id = '22222222-2222-2222-2222-222222222222')
+  );
+exception when others then
+  perform public.rls_record('A3. user can set avatar_url to own avatars object', false, SQLERRM);
+end
+$$;
+
+do $$
+begin
+  update public.profiles
+  set avatar_url = 'https://evil.example/avatar.png'
+  where id = '22222222-2222-2222-2222-222222222222';
+  perform public.rls_record('A4. arbitrary avatar_url is rejected', false, 'update succeeded');
+exception when others then
+  perform public.rls_record('A4. arbitrary avatar_url is rejected', true, SQLERRM);
+end
+$$;
+
+do $$
+begin
+  insert into storage.objects (bucket_id, name, owner, metadata)
+  values (
+    'avatars',
+    '22222222-2222-2222-2222-222222222222/avatar.png',
+    '22222222-2222-2222-2222-222222222222',
+    '{"mimetype":"image/png"}'::jsonb
+  );
+  perform public.rls_record('A5. avatar insert without size metadata fails closed', false, 'insert succeeded');
+exception when others then
+  perform public.rls_record('A5. avatar insert without size metadata fails closed', true, SQLERRM);
+end
+$$;
+
+do $$
+begin
+  insert into storage.objects (bucket_id, name, owner, metadata)
+  values (
+    'avatars',
+    '22222222-2222-2222-2222-222222222222/avatar.png',
+    '22222222-2222-2222-2222-222222222222',
+    '{"mimetype":"image/png","size":"1024"}'::jsonb
+  );
+  perform public.rls_record('A6. avatar insert inside own prefix succeeds', true, 'inserted');
+exception when others then
+  perform public.rls_record('A6. avatar insert inside own prefix succeeds', false, SQLERRM);
+end
+$$;
+
+do $$
+begin
+  insert into storage.objects (bucket_id, name, owner, metadata)
+  values (
+    'avatars',
+    '11111111-1111-1111-1111-111111111111/avatar.png',
+    '22222222-2222-2222-2222-222222222222',
+    '{"mimetype":"image/png","size":"1024"}'::jsonb
+  );
+  perform public.rls_record('A7. avatar insert into another user prefix is rejected', false, 'insert succeeded');
+exception when others then
+  perform public.rls_record('A7. avatar insert into another user prefix is rejected', true, SQLERRM);
+end
+$$;
+
+reset role;
+
+select public.rls_record(
+  'A8. 003_profile_avatars.sql is idempotent',
+  true,
+  'migration applied twice by the runner before this script'
+);

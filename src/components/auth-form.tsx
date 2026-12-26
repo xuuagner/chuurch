@@ -41,7 +41,7 @@ export function AuthForm() {
         <div className="mt-6 flex flex-wrap gap-3">
           <button
             type="button"
-            className="silver-cta h-11 rounded-full px-5 text-sm font-semibold"
+            className="gold-cta h-11 px-5 text-sm font-semibold"
             onClick={() => {
               enterDemo("user");
               router.push("/");
@@ -51,7 +51,7 @@ export function AuthForm() {
           </button>
           <button
             type="button"
-            className="ghost-btn h-11 rounded-full px-5 text-sm"
+            className="ghost-btn h-11 px-5 text-sm"
             onClick={() => {
               enterDemo("admin");
               router.push("/");
@@ -72,7 +72,7 @@ export function AuthForm() {
       {passkeyAvailable ? (
         <button
           type="button"
-          className="silver-cta mt-6 h-11 w-full rounded-full px-5 text-sm font-semibold"
+          className="gold-cta mt-6 h-11 w-full px-5 text-sm font-semibold"
           onClick={async () => {
             setError(null);
             setMessage(null);
@@ -115,7 +115,7 @@ export function AuthForm() {
           onChange={(event) => setEmail(event.target.value)}
           placeholder="Email"
           autoComplete="username webauthn"
-          className="h-11 rounded-xl border border-[var(--line)] bg-[var(--bg-elev)] px-3"
+          className="field"
         />
         <input
           type="password"
@@ -124,11 +124,11 @@ export function AuthForm() {
           onChange={(event) => setPassword(event.target.value)}
           placeholder="Password"
           autoComplete="current-password"
-          className="h-11 rounded-xl border border-[var(--line)] bg-[var(--bg-elev)] px-3"
+          className="field"
         />
         {error ? <p className="text-sm text-[var(--text-2)]">{error}</p> : null}
         {message ? <p className="text-sm text-[var(--text-2)]">{message}</p> : null}
-        <button type="submit" className="silver-cta h-11 rounded-full px-5 text-sm font-semibold">
+        <button type="submit" className="gold-cta h-11 px-5 text-sm font-semibold">
           Sign in
         </button>
       </form>
@@ -136,7 +136,7 @@ export function AuthForm() {
       <div className="mt-4 flex flex-wrap gap-3">
         <button
           type="button"
-          className="ghost-btn h-11 rounded-full px-5 text-sm"
+          className="ghost-btn h-11 px-5 text-sm"
           onClick={async () => {
             setError(null);
             setMessage(null);
@@ -157,7 +157,7 @@ export function AuthForm() {
         </button>
         <button
           type="button"
-          className="ghost-btn h-11 rounded-full px-5 text-sm"
+          className="ghost-btn h-11 px-5 text-sm"
           onClick={async () => {
             setError(null);
             setMessage(null);

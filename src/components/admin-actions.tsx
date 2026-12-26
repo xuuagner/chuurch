@@ -9,10 +9,10 @@ export function AdminActions({
 }) {
   return (
     <div className="flex gap-2">
-      <button type="button" className="ghost-btn h-9 rounded-full px-3 text-xs" onClick={onHide}>
+      <button type="button" className="card-action" onClick={onHide}>
         Hide
       </button>
-      <button type="button" className="ghost-btn h-9 rounded-full px-3 text-xs" onClick={onDelete}>
+      <button type="button" className="card-action" onClick={onDelete}>
         Delete
       </button>
     </div>

@@ -12,26 +12,22 @@ export function VoteButtons({
   onVote: (value: 1 | -1) => void;
 }) {
   return (
-    <div className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--bg-elev)] p-1">
+    <div className="inline-flex items-center gap-3">
       <button
         type="button"
         aria-label="Upvote"
         aria-pressed={vote === 1}
-        className={`inline-flex h-10 min-w-10 items-center justify-center rounded-full px-2 text-sm ${
-          vote === 1 ? "silver-cta" : "text-[var(--text-2)]"
-        }`}
+        className={`card-action ${vote === 1 ? "is-active" : ""}`}
         onClick={() => onVote(1)}
       >
         ▲
       </button>
-      <span className="min-w-8 text-center text-sm font-semibold tabular-nums text-[var(--text)]">{score}</span>
+      <span className="text-[13px] font-medium tabular-nums text-[var(--text)]">{score}</span>
       <button
         type="button"
         aria-label="Downvote"
         aria-pressed={vote === -1}
-        className={`inline-flex h-10 min-w-10 items-center justify-center rounded-full px-2 text-sm ${
-          vote === -1 ? "silver-cta" : "text-[var(--text-2)]"
-        }`}
+        className={`card-action ${vote === -1 ? "is-active" : ""}`}
         onClick={() => onVote(-1)}
       >
         ▼

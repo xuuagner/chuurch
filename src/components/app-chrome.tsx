@@ -3,24 +3,28 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import { isWebAuthnSupported } from "@/lib/passkeys";
-import { useHydrated } from "@/lib/use-hydrated";
+import { SORT_MODES, TAG_FILTERS } from "@/lib/types";
 import { AuthErrorBanner } from "./auth-error-banner";
+import { Avatar } from "./avatar";
 import { ConfigErrorState } from "./config-error";
 import { useChuurch } from "./chuurch-provider";
+import { useFeedQuery } from "./feed-query";
+import { GothicArches, MastheadEmblem } from "./gothic-arches";
+import { ProfileModal } from "./profile-modal";
 
 export function AppChrome({ children }: { children: ReactNode }) {
-  const { demoMode, configMissing, user, signOut, enterDemo, registerPasskey } = useChuurch();
+  const { demoMode, configMissing, user } = useChuurch();
+  const { sort, tag, setSort, setTag } = useFeedQuery();
   const pathname = usePathname();
   const router = useRouter();
-  const hydrated = useHydrated();
   const [bannerOpen, setBannerOpen] = useState(true);
-  const [passkeyMessage, setPasskeyMessage] = useState<string | null>(null);
-  const [passkeyError, setPasskeyError] = useState<string | null>(null);
-  const passkeyAvailable = !hydrated || isWebAuthnSupported();
+  const [profileOpen, setProfileOpen] = useState(false);
+  const onFeed = pathname === "/";
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div className="app-frame flex min-h-full flex-col">
+      <GothicArches />
+
       {demoMode && bannerOpen ? (
         <div className="border-b border-[var(--line)] bg-[var(--bg-elev)] px-4 py-2 text-center text-sm text-[var(--muted)]">
           <span>Demo mode: running on local sample data until Supabase keys are connected.</span>
@@ -36,88 +40,79 @@ export function AppChrome({ children }: { children: ReactNode }) {
 
       <AuthErrorBanner />
 
-      {passkeyMessage || passkeyError ? (
-        <div className="border-b border-[var(--line)] bg-[var(--bg-elev)] px-4 py-2 text-center text-sm text-[var(--text-2)]">
-          <span>{passkeyError ?? passkeyMessage}</span>
-          <button
-            type="button"
-            className="ml-3 text-[var(--muted)] underline-offset-2 hover:underline"
-            onClick={() => {
-              setPasskeyMessage(null);
-              setPasskeyError(null);
-            }}
-          >
-            Dismiss
-          </button>
-        </div>
-      ) : null}
-
-      <header className="sticky top-0 z-20 border-b border-[var(--line)] bg-[rgba(5,5,7,0.92)] backdrop-blur">
-        <div className="mx-auto flex w-full max-w-[980px] items-center justify-between gap-3 px-4 py-3">
-          <Link href="/" className="text-xl font-semibold tracking-tight text-[var(--text)]">
-            chuurch
-          </Link>
+      <header className="masthead">
+        <div className="masthead-tier masthead-utility">
+          <div className="sort-tabs">
+            {onFeed
+              ? SORT_MODES.map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className="sort-tab"
+                    aria-pressed={sort === mode}
+                    onClick={() => setSort(mode)}
+                  >
+                    {mode}
+                  </button>
+                ))
+              : (
+                <button
+                  type="button"
+                  className="text-xs text-[var(--muted)] hover:text-[var(--text-2)]"
+                  onClick={() => router.push("/")}
+                >
+                  Back to feed
+                </button>
+              )}
+          </div>
           <nav className="flex items-center gap-2">
             {configMissing ? null : (
-              <Link
-                href="/submit"
-                className="silver-cta inline-flex h-10 items-center rounded-full px-4 text-sm font-semibold"
-              >
+              <Link href="/submit" className="gold-cta submit-btn">
                 Submit
               </Link>
             )}
-            {user && !demoMode && !configMissing ? (
-              <>
-                {passkeyAvailable ? (
-                  <button
-                    type="button"
-                    className="ghost-btn inline-flex h-10 items-center rounded-full px-3 text-sm"
-                    onClick={async () => {
-                      setPasskeyError(null);
-                      setPasskeyMessage(null);
-                      const result = await registerPasskey();
-                      if (result.ok) setPasskeyMessage("Passkey added. You can use it the next time you sign in.");
-                      else if (result.cancelled) setPasskeyMessage(result.error);
-                      else setPasskeyError(result.error);
-                    }}
-                  >
-                    Add passkey
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="ghost-btn inline-flex h-10 items-center rounded-full px-3 text-sm"
-                  onClick={() => void signOut()}
-                >
-                  {user.handle}
-                </button>
-              </>
-            ) : demoMode ? (
+            {user ? (
               <button
                 type="button"
-                className="ghost-btn inline-flex h-10 items-center rounded-full px-3 text-sm"
-                onClick={() => enterDemo(user?.role === "admin" ? "user" : "admin")}
+                className="account-btn"
+                onClick={() => setProfileOpen(true)}
               >
-                {user?.role === "admin" ? "Admin" : "Guest"}
+                <Avatar src={user.avatar_url} handle={user.handle} size={20} />
+                <span>{demoMode ? (user.role === "admin" ? "Admin" : user.handle) : user.handle}</span>
               </button>
             ) : configMissing ? null : (
-              <Link href="/login" className="ghost-btn inline-flex h-10 items-center rounded-full px-3 text-sm">
+              <Link href="/login" className="account-btn">
                 Sign in
               </Link>
             )}
           </nav>
         </div>
-        {pathname !== "/" ? (
-          <div className="mx-auto w-full max-w-[980px] px-4 pb-3">
-            <button
-              type="button"
-              className="text-sm text-[var(--muted)] hover:text-[var(--text-2)]"
-              onClick={() => router.push("/")}
-            >
-              Back to feed
-            </button>
+
+        <Link href="/" className="wordmark">
+          <MastheadEmblem />
+          <span className="wordmark-text">CHUURCH</span>
+        </Link>
+
+        {onFeed ? (
+          <div className="category-strip">
+            <div className="category-tabs">
+              {TAG_FILTERS.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className="category-tab"
+                  aria-pressed={tag === item}
+                  onClick={() => setTag(item)}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+            <div className="category-fade" />
           </div>
-        ) : null}
+        ) : (
+          <div className="border-b border-[var(--line)]" />
+        )}
       </header>
 
       <main className="flex-1">{configMissing ? <ConfigErrorState /> : children}</main>
@@ -125,6 +120,12 @@ export function AppChrome({ children }: { children: ReactNode }) {
       <footer className="border-t border-[var(--line)] px-4 py-6 text-center text-sm text-[var(--muted)]">
         chuurch · ad-free meme board
       </footer>
+
+      <ProfileModal
+        key={profileOpen ? "open" : "closed"}
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+      />
     </div>
   );
 }

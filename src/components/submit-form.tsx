@@ -35,7 +35,7 @@ export function SubmitForm() {
         <p className="mt-3 text-sm text-[var(--muted)]">Sign in to upload JPG, PNG, GIF, WebP, or MP4.</p>
         <button
           type="button"
-          className="silver-cta mt-5 h-11 rounded-full px-5 text-sm font-semibold"
+          className="gold-cta mt-5 h-11 px-5 text-sm font-semibold"
           onClick={() => router.push("/login")}
         >
           Sign in
@@ -72,7 +72,7 @@ export function SubmitForm() {
         }}
       >
         <label
-          className={`flex min-h-40 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed px-4 py-8 text-center ${
+          className={`flex min-h-40 cursor-pointer flex-col items-center justify-center rounded-[4px] border border-dashed px-4 py-8 text-center ${
             dragOver ? "border-[var(--text-2)] bg-[var(--bg-elev)]" : "border-[var(--line)] bg-[var(--bg-card)]"
           }`}
           onDragOver={(event) => {
@@ -98,9 +98,9 @@ export function SubmitForm() {
 
         {preview && validation?.ok ? (
           validation.mediaType === "video" ? (
-            <video src={preview} className="w-full rounded-2xl border border-[var(--line)]" controls muted loop playsInline />
+            <video src={preview} className="w-full rounded-[4px] border border-[var(--line)]" controls muted loop playsInline />
           ) : (
-            <img src={preview} alt="Preview" className="w-full rounded-2xl border border-[var(--line)]" />
+            <img src={preview} alt="Preview" className="w-full rounded-[4px] border border-[var(--line)]" />
           )
         ) : null}
 
@@ -110,7 +110,7 @@ export function SubmitForm() {
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             maxLength={140}
-            className="h-11 rounded-xl border border-[var(--line)] bg-[var(--bg-elev)] px-3"
+            className="field"
             placeholder="Give it a title"
           />
         </label>
@@ -120,7 +120,7 @@ export function SubmitForm() {
           <select
             value={tag}
             onChange={(event) => setTag(event.target.value as Tag)}
-            className="h-11 rounded-xl border border-[var(--line)] bg-[var(--bg-elev)] px-3"
+            className="field"
           >
             {TAGS.map((item) => (
               <option key={item} value={item}>
@@ -132,7 +132,7 @@ export function SubmitForm() {
 
         {error ? <p className="text-sm text-[var(--text-2)]">{error}</p> : null}
 
-        <button type="submit" disabled={busy} className="silver-cta h-11 rounded-full px-5 text-sm font-semibold disabled:opacity-60">
+        <button type="submit" disabled={busy} className="gold-cta h-11 px-5 text-sm font-semibold disabled:opacity-60">
           {busy ? "Posting…" : "Post meme"}
         </button>
       </form>

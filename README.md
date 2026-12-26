@@ -31,7 +31,7 @@ npm run build
 ## Connect Supabase
 
 1. Create a Supabase project.
-2. In the SQL editor, run [`supabase/migrations/001_initial_schema.sql`](supabase/migrations/001_initial_schema.sql), then [`supabase/migrations/002_production_rls.sql`](supabase/migrations/002_production_rls.sql). `001` creates `profiles`, `posts`, `votes`, `comments`, vote/comment triggers, the public `memes` storage bucket, and RLS policies. `002` is additive: it keeps vote and comment counters accurate for ordinary users, blocks forged post fields, locks moderation to admins, adds feed indexes, and fail-closes storage uploads that omit size metadata.
+2. In the SQL editor, run [`supabase/migrations/001_initial_schema.sql`](supabase/migrations/001_initial_schema.sql), then [`supabase/migrations/002_production_rls.sql`](supabase/migrations/002_production_rls.sql), then [`supabase/migrations/003_profile_avatars.sql`](supabase/migrations/003_profile_avatars.sql). `001` creates `profiles`, `posts`, `votes`, `comments`, vote/comment triggers, the public `memes` storage bucket, and RLS policies. `002` is additive: it keeps vote and comment counters accurate for ordinary users, blocks forged post fields, locks moderation to admins, adds feed indexes, and fail-closes storage uploads that omit size metadata. `003` is additive: it adds optional `profiles.avatar_url`, a public `avatars` storage bucket (JPG/PNG/WebP/GIF, 2 MB), owner-only write policies, and a profile column guard so users can update `display_name` and `avatar_url` without changing `handle` or `role`.
 3. Copy [`.env.example`](.env.example) to `.env.local` and fill in:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
@@ -52,7 +52,7 @@ set role = 'admin'
 where handle = 'your-handle';
 ```
 
-Storage allowlist: `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `video/mp4`. Caps: 10 MB for images, 25 MB for MP4.
+Storage allowlist: `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `video/mp4`. Caps: 10 MB for images, 25 MB for MP4. Optional profile pictures use the `avatars` bucket: JPG, PNG, WebP, or GIF up to 2 MB. Sign-up never requires an avatar.
 
 ## Deploy on Vercel
 

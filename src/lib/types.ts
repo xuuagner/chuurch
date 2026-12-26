@@ -16,6 +16,7 @@ export type Profile = {
   display_name: string;
   role: Role;
   created_at: string;
+  avatar_url?: string | null;
 };
 
 export type Post = {
@@ -33,6 +34,7 @@ export type Post = {
   status: ContentStatus;
   created_at: string;
   author_handle?: string;
+  author_avatar_url?: string | null;
 };
 
 export type Comment = {
@@ -44,6 +46,7 @@ export type Comment = {
   status: ContentStatus;
   created_at: string;
   author_handle?: string;
+  author_avatar_url?: string | null;
 };
 
 export type CommentNode = Comment & {
@@ -57,4 +60,5 @@ export type SessionUser = {
   display_name: string;
   role: Role;
   email?: string;
+  avatar_url?: string | null;
 };

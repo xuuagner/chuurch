@@ -8,7 +8,7 @@ export function ShareButton({ postId }: { postId: string }) {
   return (
     <button
       type="button"
-      className="ghost-btn inline-flex h-10 items-center rounded-full px-3 text-sm"
+      className="card-action"
       onClick={async () => {
         const url = `${window.location.origin}/post/${postId}`;
         try {

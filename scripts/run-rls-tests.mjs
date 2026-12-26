@@ -72,6 +72,8 @@ function main() {
     path.join(root, "supabase/migrations/001_initial_schema.sql"),
     path.join(root, "supabase/migrations/002_production_rls.sql"),
     path.join(root, "supabase/migrations/002_production_rls.sql"),
+    path.join(root, "supabase/migrations/003_profile_avatars.sql"),
+    path.join(root, "supabase/migrations/003_profile_avatars.sql"),
     path.join(root, "supabase/tests/rls_verification.sql"),
   ];
 
