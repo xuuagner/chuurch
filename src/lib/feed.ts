@@ -90,7 +90,7 @@ export function mapPostRow(row: {
   comment_count: number;
   status: Post["status"];
   created_at: string;
-  profiles?: { handle?: string } | { handle?: string }[] | null;
+  profiles?: { handle?: string; avatar_url?: string | null } | { handle?: string; avatar_url?: string | null }[] | null;
 }): Post {
   const profile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
   return {
@@ -108,5 +108,6 @@ export function mapPostRow(row: {
     status: row.status,
     created_at: row.created_at,
     author_handle: profile?.handle,
+    author_avatar_url: profile?.avatar_url ?? null,
   };
 }

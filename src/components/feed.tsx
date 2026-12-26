@@ -7,9 +7,9 @@ import {
   sliceVisibleFeed,
 } from "@/lib/feed";
 import { filterPosts, sortPosts, visibleFeed } from "@/lib/ranking";
-import { SORT_MODES, TAG_FILTERS, type SortMode, type TagFilter } from "@/lib/types";
 import { useHydrated } from "@/lib/use-hydrated";
 import { useChuurch } from "./chuurch-provider";
+import { useFeedQuery } from "./feed-query";
 import { MemeCard } from "./meme-card";
 
 export function Feed() {
@@ -25,9 +25,10 @@ export function Feed() {
     setFeedQuery,
     loadMorePosts,
   } = useChuurch();
-  const [sort, setSort] = useState<SortMode>("hot");
-  const [tag, setTag] = useState<TagFilter>("All");
-  const [demoVisibleCount, setDemoVisibleCount] = useState(FEED_PAGE_SIZE);
+  const { sort, tag } = useFeedQuery();
+  const [demoPage, setDemoPage] = useState({ sort, tag, count: FEED_PAGE_SIZE });
+  const demoVisibleCount =
+    demoPage.sort === sort && demoPage.tag === tag ? demoPage.count : FEED_PAGE_SIZE;
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -51,7 +52,7 @@ export function Feed() {
 
   const loadMore = () => {
     if (demoMode) {
-      setDemoVisibleCount((count) => nextVisibleCount(count));
+      setDemoPage({ sort, tag, count: nextVisibleCount(demoVisibleCount) });
       return;
     }
     void loadMorePosts();
@@ -66,7 +67,7 @@ export function Feed() {
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
         if (demoMode) {
-          setDemoVisibleCount((count) => nextVisibleCount(count));
+          setDemoPage({ sort, tag, count: nextVisibleCount(demoVisibleCount) });
           return;
         }
         void loadMorePosts();
@@ -75,7 +76,7 @@ export function Feed() {
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [demoMode, hasMore, loadMorePosts, loadingMore, items.length]);
+  }, [demoMode, demoVisibleCount, hasMore, loadMorePosts, loadingMore, items.length, sort, tag]);
 
   if (!hydrated) {
     return <p className="feed-shell pt-8 text-sm text-[var(--muted)]">Loading memes…</p>;
@@ -83,49 +84,13 @@ export function Feed() {
 
   return (
     <div className="feed-shell pt-6">
-      <div className="flex gap-2 overflow-x-auto pb-2">
-        {SORT_MODES.map((mode) => (
-          <button
-            key={mode}
-            type="button"
-            className={`h-10 shrink-0 rounded-full px-4 text-sm font-semibold capitalize ${
-              sort === mode ? "silver-cta" : "ghost-btn"
-            }`}
-            onClick={() => {
-              setSort(mode);
-              setDemoVisibleCount(FEED_PAGE_SIZE);
-            }}
-          >
-            {mode}
-          </button>
-        ))}
-      </div>
-
-      <div className="mt-3 flex gap-2 overflow-x-auto pb-3">
-        {TAG_FILTERS.map((item) => (
-          <button
-            key={item}
-            type="button"
-            className={`h-9 shrink-0 rounded-full px-3 text-sm ${
-              tag === item ? "silver-cta font-semibold" : "ghost-btn"
-            }`}
-            onClick={() => {
-              setTag(item);
-              setDemoVisibleCount(FEED_PAGE_SIZE);
-            }}
-          >
-            {item}
-          </button>
-        ))}
-      </div>
-
       {error ? <p className="py-8 text-sm text-[var(--text-2)]">{error}</p> : null}
       {!ready ? <p className="py-8 text-sm text-[var(--muted)]">Loading memes…</p> : null}
       {ready && items.length === 0 ? (
         <p className="py-8 text-sm text-[var(--muted)]">No memes in this lane yet.</p>
       ) : null}
 
-      <div className="mt-2 flex flex-col gap-5">
+      <div className="feed-list">
         {items.map((post) => (
           <MemeCard key={post.id} post={post} />
         ))}
@@ -139,7 +104,7 @@ export function Feed() {
               {loadingMore ? (
                 <p className="text-sm text-[var(--muted)]">Loading more memes…</p>
               ) : (
-                <button type="button" className="ghost-btn h-10 rounded-full px-4 text-sm" onClick={loadMore}>
+                <button type="button" className="ghost-btn h-10 px-4 text-sm" onClick={loadMore}>
                   Load more
                 </button>
               )}

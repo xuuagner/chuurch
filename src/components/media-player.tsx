@@ -75,7 +75,7 @@ export function MediaPlayer({
       />
       <button
         type="button"
-        className="absolute right-3 top-3 rounded-full border border-[var(--line)] bg-[rgba(5,5,7,0.78)] px-3 py-1.5 text-xs font-medium text-[var(--text)]"
+        className="unmute-btn"
         onClick={() => {
           const next = !muted;
           setMuted(next);

@@ -12,15 +12,37 @@ export type DemoState = {
   posts: Post[];
   comments: Comment[];
   votes: Record<string, VoteState>;
+  avatars: Record<string, string | null>;
 };
 
-function defaultState(): DemoState {
+function defaultAvatars(): Record<string, string | null> {
   return {
+    [DEMO_GUEST.id]: DEMO_GUEST.avatar_url ?? null,
+    [DEMO_ADMIN.id]: DEMO_ADMIN.avatar_url ?? null,
+  };
+}
+
+function withAuthorAvatars(state: DemoState): DemoState {
+  const avatarFor = (authorId: string) => state.avatars[authorId] ?? null;
+  return {
+    ...state,
+    user: { ...state.user, avatar_url: avatarFor(state.user.id) },
+    posts: state.posts.map((post) => ({ ...post, author_avatar_url: avatarFor(post.author_id) })),
+    comments: state.comments.map((comment) => ({
+      ...comment,
+      author_avatar_url: avatarFor(comment.author_id),
+    })),
+  };
+}
+
+function defaultState(): DemoState {
+  return withAuthorAvatars({
     user: DEMO_GUEST,
     posts: DEMO_POSTS.map((post) => ({ ...post })),
     comments: DEMO_COMMENTS.map((comment) => ({ ...comment })),
     votes: {},
-  };
+    avatars: defaultAvatars(),
+  });
 }
 
 export function loadDemoState(): DemoState {
@@ -30,12 +52,13 @@ export function loadDemoState(): DemoState {
     if (!raw) return defaultState();
     const parsed = JSON.parse(raw) as DemoState;
     if (!parsed.posts?.length) return defaultState();
-    return {
+    return withAuthorAvatars({
       user: parsed.user ?? DEMO_GUEST,
       posts: parsed.posts,
       comments: parsed.comments ?? [],
       votes: parsed.votes ?? {},
-    };
+      avatars: { ...defaultAvatars(), ...(parsed.avatars ?? {}) },
+    });
   } catch {
     return defaultState();
   }
@@ -52,7 +75,16 @@ export function resetDemoState(): DemoState {
 }
 
 export function setDemoUser(state: DemoState, role: "user" | "admin"): DemoState {
-  const next = { ...state, user: role === "admin" ? DEMO_ADMIN : DEMO_GUEST };
+  const next = withAuthorAvatars({ ...state, user: role === "admin" ? DEMO_ADMIN : DEMO_GUEST });
+  saveDemoState(next);
+  return next;
+}
+
+export function setDemoAvatar(state: DemoState, avatarUrl: string | null): DemoState {
+  const next = withAuthorAvatars({
+    ...state,
+    avatars: { ...state.avatars, [state.user.id]: avatarUrl },
+  });
   saveDemoState(next);
   return next;
 }
@@ -141,6 +173,7 @@ export function addDemoComment(
     status: "published",
     created_at: new Date().toISOString(),
     author_handle: state.user.handle,
+    author_avatar_url: state.user.avatar_url ?? null,
   };
   const comments = [...state.comments, comment];
   const posts = state.posts.map((post) =>
@@ -172,6 +205,7 @@ export async function addDemoPost(
     status: "published",
     created_at: new Date().toISOString(),
     author_handle: state.user.handle,
+    author_avatar_url: state.user.avatar_url ?? null,
   };
   const next = { ...state, posts: [post, ...state.posts] };
   saveDemoState(next);

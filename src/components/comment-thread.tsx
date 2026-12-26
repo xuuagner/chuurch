@@ -6,6 +6,7 @@ import { buildCommentTree, commentsForPost } from "@/lib/comments";
 import type { CommentNode } from "@/lib/types";
 import { useChuurch } from "./chuurch-provider";
 import { AdminActions } from "./admin-actions";
+import { Avatar } from "./avatar";
 
 function Composer({
   postId,
@@ -45,10 +46,10 @@ function Composer({
         onChange={(event) => setBody(event.target.value)}
         placeholder={parentId ? "Write a reply" : "Add a comment"}
         rows={3}
-        className="w-full resize-y rounded-xl border border-[var(--line)] bg-[var(--bg-elev)] px-3 py-2 text-sm text-[var(--text)] outline-none"
+        className="w-full resize-y rounded-[4px] border border-[var(--line)] bg-[var(--bg-elev)] px-3 py-2 text-sm text-[var(--text)] outline-none"
       />
       {error ? <p className="text-sm text-[var(--text-2)]">{error}</p> : null}
-      <button type="submit" className="silver-cta h-10 self-start rounded-full px-4 text-sm font-semibold">
+      <button type="submit" className="gold-cta h-10 self-start px-4 text-sm font-semibold">
         {parentId ? "Reply" : "Comment"}
       </button>
     </form>
@@ -63,10 +64,13 @@ function CommentItem({ node, postId }: { node: CommentNode; postId: string }) {
 
   return (
     <div style={{ marginLeft: indent }} className="border-l border-[var(--line)] pl-3">
-      <div className="rounded-xl bg-[var(--bg-elev)] px-3 py-2">
-        <p className="text-xs text-[var(--muted)]">
-          {node.author_handle ?? "anon"}
-          {node.status === "hidden" ? " · hidden" : ""}
+      <div className="rounded-[4px] bg-[var(--bg-elev)] px-3 py-2">
+        <p className="flex items-center gap-2 text-xs text-[var(--muted)]">
+          <Avatar src={node.author_avatar_url} handle={node.author_handle ?? "anon"} size={20} />
+          <span>
+            @{node.author_handle ?? "anon"}
+            {node.status === "hidden" ? " · hidden" : ""}
+          </span>
         </p>
         <p className="mt-1 text-sm leading-6 text-[var(--text)]">{node.body}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">

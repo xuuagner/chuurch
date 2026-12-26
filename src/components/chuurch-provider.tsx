@@ -19,6 +19,12 @@ import {
   publishedCommentCount,
   shouldFetchPostComments,
 } from "@/lib/comments";
+import {
+  applyAvatarToAuthoredItems,
+  avatarObjectPath,
+  extractAvatarStoragePath,
+  validateAvatarFile,
+} from "@/lib/avatars";
 import { DEMO_COMMENTS, DEMO_GUEST, DEMO_POSTS } from "@/lib/demo-data";
 import { useHydrated } from "@/lib/use-hydrated";
 import {
@@ -29,6 +35,7 @@ import {
   loadDemoState,
   resetDemoState,
   resolveDemoMediaUrls,
+  setDemoAvatar,
   setDemoCommentStatus,
   setDemoPostStatus,
   setDemoUser,
@@ -99,6 +106,8 @@ type ChuurchContextValue = {
   signOut: () => Promise<void>;
   enterDemo: (role: "user" | "admin") => void;
   resetDemo: () => Promise<void>;
+  updateAvatar: (file: File) => Promise<void>;
+  removeAvatar: () => Promise<void>;
 };
 
 const ChuurchContext = createContext<ChuurchContextValue | null>(null);
@@ -109,6 +118,7 @@ function mapProfile(row: {
   display_name: string;
   role: "user" | "admin";
   email?: string;
+  avatar_url?: string | null;
 }): SessionUser {
   return {
     id: row.id,
@@ -116,7 +126,17 @@ function mapProfile(row: {
     display_name: row.display_name,
     role: row.role,
     email: row.email,
+    avatar_url: row.avatar_url ?? null,
   };
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("Could not read that file."));
+    reader.readAsDataURL(file);
+  });
 }
 
 export function ChuurchProvider({ children }: { children: ReactNode }) {
@@ -164,7 +184,7 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
     if (!authUser) return null;
     const { data: profile } = await supabase
       .from("profiles")
-      .select("id, handle, display_name, role")
+      .select("id, handle, display_name, role, avatar_url")
       .eq("id", authUser.id)
       .maybeSingle();
     if (!profile) return null;
@@ -181,7 +201,7 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
         includeHidden: sessionUser?.role === "admin",
       });
 
-      let postsQuery = supabase.from("posts").select("*, profiles:author_id(handle)");
+      let postsQuery = supabase.from("posts").select("*, profiles:author_id(handle, avatar_url)");
       if (!spec.includeHidden) {
         postsQuery = postsQuery.eq("status", "published");
       }
@@ -294,7 +314,7 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       const supabase = createClient();
       const { data, error: postError } = await supabase
         .from("posts")
-        .select("*, profiles:author_id(handle)")
+        .select("*, profiles:author_id(handle, avatar_url)")
         .eq("id", postId)
         .maybeSingle();
       if (postError) throw postError;
@@ -325,7 +345,7 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
         const supabase = createClient();
         let commentsQuery = supabase
           .from("comments")
-          .select("*, profiles:author_id(handle)")
+          .select("*, profiles:author_id(handle, avatar_url)")
           .eq("post_id", postId)
           .order("created_at", { ascending: true });
         if (userRef.current?.role !== "admin") {
@@ -633,6 +653,73 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
     [applyDemo, demoState],
   );
 
+  const applyLocalAvatar = useCallback((avatarUrl: string | null) => {
+    setUser((current) => (current ? { ...current, avatar_url: avatarUrl } : current));
+    setPosts((current) =>
+      userRef.current ? applyAvatarToAuthoredItems(current, userRef.current.id, avatarUrl) : current,
+    );
+    setComments((current) =>
+      userRef.current ? applyAvatarToAuthoredItems(current, userRef.current.id, avatarUrl) : current,
+    );
+  }, []);
+
+  const updateAvatar = useCallback(
+    async (file: File) => {
+      const validation = validateAvatarFile(file);
+      if (!validation.ok) throw new Error(validation.error);
+
+      if (demoMode) {
+        const dataUrl = await readFileAsDataUrl(file);
+        const state = demoState ?? loadDemoState();
+        await applyDemo(setDemoAvatar(state, dataUrl));
+        return;
+      }
+
+      const sessionUser = requireUser();
+      const supabase = createClient();
+      const path = avatarObjectPath(sessionUser.id, validation.mimeType);
+      const previousPath = extractAvatarStoragePath(sessionUser.avatar_url);
+      const { error: uploadError } = await supabase.storage.from("avatars").upload(path, file, {
+        contentType: validation.mimeType,
+        upsert: true,
+      });
+      if (uploadError) throw uploadError;
+      const { data: publicUrl } = supabase.storage.from("avatars").getPublicUrl(path);
+      const avatarUrl = `${publicUrl.publicUrl}?v=${Date.now()}`;
+      const { error: updateError } = await supabase
+        .from("profiles")
+        .update({ avatar_url: publicUrl.publicUrl })
+        .eq("id", sessionUser.id);
+      if (updateError) throw updateError;
+      if (previousPath && previousPath !== path) {
+        await supabase.storage.from("avatars").remove([previousPath]);
+      }
+      applyLocalAvatar(avatarUrl);
+    },
+    [applyDemo, applyLocalAvatar, demoMode, demoState, requireUser],
+  );
+
+  const removeAvatar = useCallback(async () => {
+    if (demoMode) {
+      const state = demoState ?? loadDemoState();
+      await applyDemo(setDemoAvatar(state, null));
+      return;
+    }
+
+    const sessionUser = requireUser();
+    const supabase = createClient();
+    const previousPath = extractAvatarStoragePath(sessionUser.avatar_url);
+    const { error: updateError } = await supabase
+      .from("profiles")
+      .update({ avatar_url: null })
+      .eq("id", sessionUser.id);
+    if (updateError) throw updateError;
+    if (previousPath) {
+      await supabase.storage.from("avatars").remove([previousPath]);
+    }
+    applyLocalAvatar(null);
+  }, [applyDemo, applyLocalAvatar, demoMode, demoState, requireUser]);
+
   const resetDemo = useCallback(async () => {
     await applyDemo(resetDemoState());
   }, [applyDemo]);
@@ -670,6 +757,8 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       signOut,
       enterDemo,
       resetDemo,
+      updateAvatar,
+      removeAvatar,
     }),
     [
       ready,
@@ -703,6 +792,8 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       signOut,
       enterDemo,
       resetDemo,
+      updateAvatar,
+      removeAvatar,
     ],
   );
 

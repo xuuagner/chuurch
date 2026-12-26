@@ -7,6 +7,7 @@ export const DEMO_GUEST: SessionUser = {
   handle: "guest",
   display_name: "Guest",
   role: "user",
+  avatar_url: null,
 };
 
 export const DEMO_ADMIN: SessionUser = {
@@ -14,6 +15,7 @@ export const DEMO_ADMIN: SessionUser = {
   handle: "moderator",
   display_name: "Moderator",
   role: "admin",
+  avatar_url: null,
 };
 
 export const DEMO_POSTS: Post[] = [
