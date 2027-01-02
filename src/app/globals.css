@@ -180,6 +180,8 @@ select {
 
 .category-strip {
   position: relative;
+  max-width: 100%;
+  overflow-x: clip;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
@@ -189,7 +191,11 @@ select {
   align-items: stretch;
   justify-content: flex-start;
   gap: 18px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
   padding: 0 28px 0 16px;
 }
