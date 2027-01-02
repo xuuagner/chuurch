@@ -355,17 +355,11 @@ select {
 
 .meme-card-footer {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  gap: 10px 14px;
   padding: 12px 18px;
   border-top: 1px solid var(--line);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.meme-card-footer::-webkit-scrollbar {
-  display: none;
 }
 
 .card-action {
