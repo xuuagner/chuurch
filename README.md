@@ -16,7 +16,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The feed uses 14 starter meme and media posts from `public/demo-memes/`. Voting, commenting, nested replies, and submitting all work against local sample data. A dismissible banner notes that Supabase keys are not connected yet. MP4 upload stays available for videos you add later. Videos autoplay muted when they scroll into view, pause when they leave, and only one plays at a time. Unmute applies for the rest of the visit. Each post can be downloaded, and Share uses the device share sheet when the browser provides one.
+Open [http://localhost:3000](http://localhost:3000). The feed uses 14 starter meme and media posts from `public/demo-memes/`. Voting, commenting, nested replies, submitting, and the Updates list all work against local sample data. A dismissible banner notes that Supabase keys are not connected yet. MP4 upload stays available for videos you add later. Videos autoplay muted when they scroll into view, pause when they leave, and only one plays at a time. Unmute applies for the rest of the visit. Each post can be downloaded, and Share uses the device share sheet when the browser provides one.
 
 Useful scripts:
 
@@ -31,7 +31,7 @@ npm run build
 ## Connect Supabase
 
 1. Create a Supabase project.
-2. In the SQL editor, run [`supabase/migrations/001_initial_schema.sql`](supabase/migrations/001_initial_schema.sql), then [`supabase/migrations/002_production_rls.sql`](supabase/migrations/002_production_rls.sql), then [`supabase/migrations/003_profile_avatars.sql`](supabase/migrations/003_profile_avatars.sql). `001` creates `profiles`, `posts`, `votes`, `comments`, vote/comment triggers, the public `memes` storage bucket, and RLS policies. `002` is additive: it keeps vote and comment counters accurate for ordinary users, blocks forged post fields, locks moderation to admins, adds feed indexes, and fail-closes storage uploads that omit size metadata. `003` is additive: it adds optional `profiles.avatar_url`, a public `avatars` storage bucket (JPG/PNG/WebP/GIF, 2 MB), owner-only write policies, and a profile column guard so users can update `display_name` and `avatar_url` without changing `handle` or `role`.
+2. In the SQL editor, run [`supabase/migrations/001_initial_schema.sql`](supabase/migrations/001_initial_schema.sql), then [`supabase/migrations/002_production_rls.sql`](supabase/migrations/002_production_rls.sql), then [`supabase/migrations/003_profile_avatars.sql`](supabase/migrations/003_profile_avatars.sql), then [`supabase/migrations/004_updates.sql`](supabase/migrations/004_updates.sql). `001` creates `profiles`, `posts`, `votes`, `comments`, vote/comment triggers, the public `memes` storage bucket, and RLS policies. `002` is additive: it keeps vote and comment counters accurate for ordinary users, blocks forged post fields, locks moderation to admins, adds feed indexes, and fail-closes storage uploads that omit size metadata. `003` is additive: it adds optional `profiles.avatar_url`, a public `avatars` storage bucket (JPG/PNG/WebP/GIF, 2 MB), owner-only write policies, and a profile column guard so users can update `display_name` and `avatar_url` without changing `handle` or `role`. `004` is additive: it adds the admin-only `updates` table, lets votes and comments target either a post or an update, and keeps RLS on the new table.
 3. Copy [`.env.example`](.env.example) to `.env.local` and fill in:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
@@ -61,6 +61,12 @@ Storage allowlist: `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `video/
 3. Add the same `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` environment variables. Do not add the service role key to Vercel unless a server job needs it.
 4. Deploy. Production fails closed with a configuration error if those public keys are missing. Set `NEXT_PUBLIC_ALLOW_DEMO_MODE=true` only when you intentionally want Demo Mode on a production deployment.
 5. Add the production and preview `/auth/callback` URLs to the Supabase Auth redirect allow list so confirmation and magic-link emails can return to the deployed host.
+
+## Updates
+
+Admins publish short notes at `/updates`. Each note has a title, body, optional external link (Open Graph preview fetched on save), and an optional MP4 clip that uses the same muted feed autoplay as memes. Visitors vote and comment with the same rules as meme posts.
+
+Public JSON: `GET /api/updates?limit=N` (default 10, max 50). RSS: `GET /api/updates/rss`.
 
 ## Bulk archive import
 

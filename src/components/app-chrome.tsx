@@ -20,6 +20,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
   const [bannerOpen, setBannerOpen] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
   const onFeed = pathname === "/";
+  const onUpdates = pathname === "/updates" || pathname.startsWith("/updates/");
 
   return (
     <div className="app-frame flex min-h-full flex-col">
@@ -66,6 +67,12 @@ export function AppChrome({ children }: { children: ReactNode }) {
               )}
           </div>
           <nav className="flex items-center gap-2">
+            <Link
+              href="/updates"
+              className={`text-xs ${onUpdates ? "text-[var(--accent)]" : "text-[var(--muted)] hover:text-[var(--text-2)]"}`}
+            >
+              Updates
+            </Link>
             {configMissing ? null : (
               <Link href="/submit" className="gold-cta submit-btn">
                 Submit

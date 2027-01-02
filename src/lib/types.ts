@@ -39,12 +39,34 @@ export type Post = {
 
 export type Comment = {
   id: string;
-  post_id: string;
+  post_id: string | null;
+  update_id?: string | null;
   parent_id: string | null;
   author_id: string;
   body: string;
   status: ContentStatus;
   created_at: string;
+  author_handle?: string;
+  author_avatar_url?: string | null;
+};
+
+export type UpdatePost = {
+  id: string;
+  author_id: string;
+  title: string;
+  body: string;
+  link_url: string | null;
+  link_title: string | null;
+  link_image: string | null;
+  link_site_name: string | null;
+  media_url: string | null;
+  mime_type: string | null;
+  score: number;
+  upvotes: number;
+  downvotes: number;
+  comment_count: number;
+  created_at: string;
+  updated_at: string | null;
   author_handle?: string;
   author_avatar_url?: string | null;
 };

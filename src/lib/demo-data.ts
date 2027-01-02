@@ -1,4 +1,4 @@
-import type { Comment, Post, SessionUser } from "./types";
+import type { Comment, Post, SessionUser, UpdatePost } from "./types";
 
 const hoursAgo = (hours: number) => new Date(Date.parse("2026-12-25T01:00:00.000Z") - hours * 3_600_000).toISOString();
 
@@ -575,5 +575,57 @@ export const DEMO_COMMENTS: Comment[] = [
     status: "published",
     created_at: hoursAgo(46),
     author_handle: "guest",
+  },
+  {
+    id: "c34",
+    post_id: null,
+    update_id: "demo-update-feed-notes",
+    parent_id: null,
+    author_id: "demo-guest",
+    body: "Quiet boards are easier to actually read.",
+    status: "published",
+    created_at: hoursAgo(5),
+    author_handle: "guest",
+  },
+];
+
+export const DEMO_UPDATES: UpdatePost[] = [
+  {
+    id: "demo-update-feed-notes",
+    author_id: "demo-admin",
+    title: "Why the board stays ad-free",
+    body: "A clip about attention markets made the rounds this week.\n\nchuurch stays a quiet board: no ads, no tracking pixels, just the posts. More at https://chuurch-drab.vercel.app/updates",
+    link_url: "https://chuurch-drab.vercel.app",
+    link_title: "chuurch",
+    link_image: null,
+    link_site_name: "chuurch-drab.vercel.app",
+    media_url: null,
+    mime_type: null,
+    score: 3,
+    upvotes: 3,
+    downvotes: 0,
+    comment_count: 1,
+    created_at: hoursAgo(6),
+    updated_at: null,
+    author_handle: "moderator",
+  },
+  {
+    id: "demo-update-archive-import",
+    author_id: "demo-admin",
+    title: "Archive import notes",
+    body: "Watched a short video on keeping old files findable. The bulk importer still hashes media so a second pass does not duplicate posts.",
+    link_url: null,
+    link_title: null,
+    link_image: null,
+    link_site_name: null,
+    media_url: null,
+    mime_type: null,
+    score: 1,
+    upvotes: 1,
+    downvotes: 0,
+    comment_count: 0,
+    created_at: hoursAgo(30),
+    updated_at: hoursAgo(28),
+    author_handle: "moderator",
   },
 ];

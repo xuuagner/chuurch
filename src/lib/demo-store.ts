@@ -1,17 +1,19 @@
 import { applyVoteDelta, nextVote, type VoteState } from "./votes";
-import { DEMO_ADMIN, DEMO_COMMENTS, DEMO_GUEST, DEMO_POSTS } from "./demo-data";
-import type { Comment, ContentStatus, Post, SessionUser, Tag } from "./types";
+import { DEMO_ADMIN, DEMO_COMMENTS, DEMO_GUEST, DEMO_POSTS, DEMO_UPDATES } from "./demo-data";
+import type { Comment, ContentStatus, Post, SessionUser, Tag, UpdatePost } from "./types";
 import { extensionForMime } from "./media";
 
-const STATE_KEY = "chuurch-demo-v2";
+const STATE_KEY = "chuurch-demo-v3";
 const MEDIA_DB = "chuurch-demo-media";
 const MEDIA_STORE = "files";
 
 export type DemoState = {
   user: SessionUser;
   posts: Post[];
+  updates: UpdatePost[];
   comments: Comment[];
   votes: Record<string, VoteState>;
+  updateVotes: Record<string, VoteState>;
   avatars: Record<string, string | null>;
 };
 
@@ -28,6 +30,7 @@ function withAuthorAvatars(state: DemoState): DemoState {
     ...state,
     user: { ...state.user, avatar_url: avatarFor(state.user.id) },
     posts: state.posts.map((post) => ({ ...post, author_avatar_url: avatarFor(post.author_id) })),
+    updates: (state.updates ?? []).map((update) => ({ ...update, author_avatar_url: avatarFor(update.author_id) })),
     comments: state.comments.map((comment) => ({
       ...comment,
       author_avatar_url: avatarFor(comment.author_id),
@@ -39,8 +42,10 @@ function defaultState(): DemoState {
   return withAuthorAvatars({
     user: DEMO_GUEST,
     posts: DEMO_POSTS.map((post) => ({ ...post })),
+    updates: DEMO_UPDATES.map((update) => ({ ...update })),
     comments: DEMO_COMMENTS.map((comment) => ({ ...comment })),
     votes: {},
+    updateVotes: {},
     avatars: defaultAvatars(),
   });
 }
@@ -55,8 +60,10 @@ export function loadDemoState(): DemoState {
     return withAuthorAvatars({
       user: parsed.user ?? DEMO_GUEST,
       posts: parsed.posts,
+      updates: parsed.updates?.length ? parsed.updates : DEMO_UPDATES.map((update) => ({ ...update })),
       comments: parsed.comments ?? [],
       votes: parsed.votes ?? {},
+      updateVotes: parsed.updateVotes ?? {},
       avatars: { ...defaultAvatars(), ...(parsed.avatars ?? {}) },
     });
   } catch {
@@ -138,6 +145,23 @@ export async function resolveDemoMediaUrls(posts: Post[]): Promise<Post[]> {
     resolved.push({
       ...post,
       media_url: blob ? URL.createObjectURL(blob) : post.media_url,
+    });
+  }
+  return resolved;
+}
+
+export async function resolveDemoUpdateMediaUrls(updates: UpdatePost[]): Promise<UpdatePost[]> {
+  const resolved: UpdatePost[] = [];
+  for (const update of updates) {
+    if (!update.media_url?.startsWith("idb:")) {
+      resolved.push(update);
+      continue;
+    }
+    const id = update.media_url.slice(4);
+    const blob = await getDemoMedia(id);
+    resolved.push({
+      ...update,
+      media_url: blob ? URL.createObjectURL(blob) : update.media_url,
     });
   }
   return resolved;
@@ -241,7 +265,14 @@ export function setDemoCommentStatus(state: DemoState, commentId: string, status
     ).length;
     return { ...post, comment_count };
   });
-  const next = { ...state, comments, posts };
+  const updates = state.updates.map((update) => {
+    if (!target || update.id !== target.update_id) return update;
+    const comment_count = comments.filter(
+      (comment) => comment.update_id === update.id && comment.status === "published",
+    ).length;
+    return { ...update, comment_count };
+  });
+  const next = { ...state, comments, posts, updates };
   saveDemoState(next);
   return next;
 }
@@ -258,7 +289,140 @@ export function deleteDemoComment(state: DemoState, commentId: string): DemoStat
     ).length;
     return { ...post, comment_count };
   });
-  const next = { ...state, comments, posts };
+  const updates = state.updates.map((update) => {
+    if (!target || update.id !== target.update_id) return update;
+    const comment_count = comments.filter(
+      (comment) => comment.update_id === update.id && comment.status === "published",
+    ).length;
+    return { ...update, comment_count };
+  });
+  const next = { ...state, comments, posts, updates };
+  saveDemoState(next);
+  return next;
+}
+
+export function voteDemoUpdate(state: DemoState, updateId: string, clicked: 1 | -1): DemoState {
+  const previous = state.updateVotes[updateId] ?? 0;
+  const nextVoteValue = nextVote(previous, clicked);
+  const updates = state.updates.map((update) => {
+    if (update.id !== updateId) return update;
+    return { ...update, ...applyVoteDelta(update, previous, nextVoteValue) };
+  });
+  const updateVotes = { ...state.updateVotes };
+  if (nextVoteValue === 0) delete updateVotes[updateId];
+  else updateVotes[updateId] = nextVoteValue;
+  const next = { ...state, updates, updateVotes };
+  saveDemoState(next);
+  return next;
+}
+
+export function addDemoUpdateComment(
+  state: DemoState,
+  updateId: string,
+  body: string,
+  parentId: string | null,
+): DemoState {
+  const comment: Comment = {
+    id: crypto.randomUUID(),
+    post_id: null,
+    update_id: updateId,
+    parent_id: parentId,
+    author_id: state.user.id,
+    body: body.trim(),
+    status: "published",
+    created_at: new Date().toISOString(),
+    author_handle: state.user.handle,
+    author_avatar_url: state.user.avatar_url ?? null,
+  };
+  const comments = [...state.comments, comment];
+  const updates = state.updates.map((update) =>
+    update.id === updateId ? { ...update, comment_count: update.comment_count + 1 } : update,
+  );
+  const next = { ...state, comments, updates };
+  saveDemoState(next);
+  return next;
+}
+
+export async function saveDemoUpdate(
+  state: DemoState,
+  input: {
+    id?: string;
+    title: string;
+    body: string;
+    link_url: string | null;
+    link_title: string | null;
+    link_image: string | null;
+    link_site_name: string | null;
+    file?: File | null;
+    mimeType?: string | null;
+    removeVideo?: boolean;
+  },
+): Promise<DemoState> {
+  const now = new Date().toISOString();
+  let mediaUrl: string | null | undefined;
+  let mimeType: string | null | undefined;
+  if (input.file) {
+    const mediaId = crypto.randomUUID();
+    await putDemoMedia(mediaId, input.file);
+    mediaUrl = `idb:${mediaId}`;
+    mimeType = input.mimeType ?? "video/mp4";
+  } else if (input.removeVideo) {
+    mediaUrl = null;
+    mimeType = null;
+  }
+
+  if (input.id) {
+    const updates = state.updates.map((update) => {
+      if (update.id !== input.id) return update;
+      return {
+        ...update,
+        title: input.title.trim(),
+        body: input.body.trim(),
+        link_url: input.link_url,
+        link_title: input.link_title,
+        link_image: input.link_image,
+        link_site_name: input.link_site_name,
+        media_url: mediaUrl === undefined ? update.media_url : mediaUrl,
+        mime_type: mimeType === undefined ? update.mime_type : mimeType,
+        updated_at: now,
+      };
+    });
+    const next = { ...state, updates };
+    saveDemoState(next);
+    return next;
+  }
+
+  const update: UpdatePost = {
+    id: crypto.randomUUID(),
+    author_id: state.user.id,
+    title: input.title.trim(),
+    body: input.body.trim(),
+    link_url: input.link_url,
+    link_title: input.link_title,
+    link_image: input.link_image,
+    link_site_name: input.link_site_name,
+    media_url: mediaUrl ?? null,
+    mime_type: mimeType ?? null,
+    score: 0,
+    upvotes: 0,
+    downvotes: 0,
+    comment_count: 0,
+    created_at: now,
+    updated_at: null,
+    author_handle: state.user.handle,
+    author_avatar_url: state.user.avatar_url ?? null,
+  };
+  const next = { ...state, updates: [update, ...state.updates] };
+  saveDemoState(next);
+  return next;
+}
+
+export function deleteDemoUpdate(state: DemoState, updateId: string): DemoState {
+  const next = {
+    ...state,
+    updates: state.updates.filter((update) => update.id !== updateId),
+    comments: state.comments.filter((comment) => comment.update_id !== updateId),
+  };
   saveDemoState(next);
   return next;
 }

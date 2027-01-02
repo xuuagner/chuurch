@@ -2,22 +2,25 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { buildCommentTree, commentsForPost } from "@/lib/comments";
+import { buildCommentTree, commentsForPost, commentsForUpdate } from "@/lib/comments";
+import { COMMENT_MAX } from "@/lib/limits";
 import type { CommentNode } from "@/lib/types";
 import { useChuurch } from "./chuurch-provider";
 import { AdminActions } from "./admin-actions";
 import { Avatar } from "./avatar";
 
+type ThreadTarget = { postId: string; updateId?: never } | { updateId: string; postId?: never };
+
 function Composer({
-  postId,
+  target,
   parentId,
   onDone,
 }: {
-  postId: string;
+  target: ThreadTarget;
   parentId: string | null;
   onDone?: () => void;
 }) {
-  const { addComment, user, demoMode } = useChuurch();
+  const { addComment, addUpdateComment, user, demoMode } = useChuurch();
   const router = useRouter();
   const [body, setBody] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -32,7 +35,11 @@ function Composer({
           return;
         }
         try {
-          await addComment(postId, body, parentId);
+          if (target.updateId) {
+            await addUpdateComment(target.updateId, body, parentId);
+          } else if (target.postId) {
+            await addComment(target.postId, body, parentId);
+          }
           setBody("");
           setError(null);
           onDone?.();
@@ -45,6 +52,7 @@ function Composer({
         value={body}
         onChange={(event) => setBody(event.target.value)}
         placeholder={parentId ? "Write a reply" : "Add a comment"}
+        maxLength={COMMENT_MAX}
         rows={3}
         className="w-full resize-y rounded-[4px] border border-[var(--line)] bg-[var(--bg-elev)] px-3 py-2 text-sm text-[var(--text)] outline-none"
       />
@@ -56,7 +64,7 @@ function Composer({
   );
 }
 
-function CommentItem({ node, postId }: { node: CommentNode; postId: string }) {
+function CommentItem({ node, target }: { node: CommentNode; target: ThreadTarget }) {
   const { user, hideComment, deleteComment } = useChuurch();
   const [replying, setReplying] = useState(false);
   const canModerate = user?.role === "admin" || user?.id === node.author_id;
@@ -88,41 +96,49 @@ function CommentItem({ node, postId }: { node: CommentNode; postId: string }) {
             />
           ) : null}
         </div>
-        {replying ? <Composer postId={postId} parentId={node.id} onDone={() => setReplying(false)} /> : null}
+        {replying ? <Composer target={target} parentId={node.id} onDone={() => setReplying(false)} /> : null}
       </div>
       <div className="mt-3 flex flex-col gap-3">
         {node.replies.map((reply) => (
-          <CommentItem key={reply.id} node={reply} postId={postId} />
+          <CommentItem key={reply.id} node={reply} target={target} />
         ))}
       </div>
     </div>
   );
 }
 
-export function CommentThread({ postId }: { postId: string }) {
-  const { comments, user, demoMode, loadComments, commentsLoading } = useChuurch();
-  const loading = Boolean(commentsLoading[postId]);
+export function CommentThread({ postId, updateId }: { postId?: string; updateId?: string }) {
+  const { comments, user, demoMode, loadComments, loadUpdateComments, commentsLoading } = useChuurch();
+  const target: ThreadTarget | null = updateId ? { updateId } : postId ? { postId } : null;
+  const loadingKey = updateId ?? postId ?? "";
+  const loading = Boolean(commentsLoading[loadingKey]);
 
   useEffect(() => {
     if (demoMode) return;
-    void loadComments(postId);
-  }, [demoMode, loadComments, postId]);
+    if (updateId) {
+      void loadUpdateComments(updateId);
+      return;
+    }
+    if (postId) void loadComments(postId);
+  }, [demoMode, loadComments, loadUpdateComments, postId, updateId]);
+
+  if (!target) return null;
 
   const tree = buildCommentTree(
-    commentsForPost(comments, postId),
+    target.updateId ? commentsForUpdate(comments, target.updateId) : commentsForPost(comments, target.postId ?? ""),
     user?.role === "admin",
   );
 
   return (
     <section className="mt-6">
       <h2 className="text-lg font-semibold text-[var(--text)]">Comments</h2>
-      <Composer postId={postId} parentId={null} />
+      <Composer target={target} parentId={null} />
       <div className="mt-5 flex flex-col gap-3">
         {loading ? <p className="text-sm text-[var(--muted)]">Loading comments…</p> : null}
         {!loading && tree.length === 0 ? (
           <p className="text-sm text-[var(--muted)]">No comments yet. Start the thread.</p>
         ) : (
-          tree.map((node) => <CommentItem key={node.id} node={node} postId={postId} />)
+          tree.map((node) => <CommentItem key={node.id} node={node} target={target} />)
         )}
       </div>
     </section>

@@ -3,7 +3,15 @@
 import { useState } from "react";
 import { sharePostLink } from "@/lib/share";
 
-export function ShareButton({ postId, title }: { postId: string; title: string }) {
+export function ShareButton({
+  postId,
+  title,
+  path,
+}: {
+  postId: string;
+  title: string;
+  path?: string;
+}) {
   const [status, setStatus] = useState<"idle" | "copied" | "shared">("idle");
 
   return (
@@ -12,7 +20,7 @@ export function ShareButton({ postId, title }: { postId: string; title: string }
       className="card-action"
       aria-label={status === "copied" ? "Link copied" : "Share post"}
       onClick={async () => {
-        const result = await sharePostLink({ postId, title });
+        const result = await sharePostLink({ postId, title, path });
         if (result === "copied" || result === "prompted") {
           setStatus("copied");
           window.setTimeout(() => setStatus("idle"), 1500);

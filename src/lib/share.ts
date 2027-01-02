@@ -5,6 +5,7 @@ export type SharePostResult = "shared" | "copied" | "cancelled" | "prompted";
 export async function sharePostLink(options: {
   postId: string;
   title: string;
+  path?: string;
   origin?: string;
   share?: typeof navigator.share;
   canShare?: typeof navigator.canShare;
@@ -12,7 +13,9 @@ export async function sharePostLink(options: {
   promptCopy?: (url: string) => void;
 }): Promise<SharePostResult> {
   const origin = options.origin ?? window.location.origin;
-  const url = postPermalink(origin, options.postId);
+  const url = options.path
+    ? `${origin.replace(/\/+$/, "")}${options.path.startsWith("/") ? options.path : `/${options.path}`}`
+    : postPermalink(origin, options.postId);
   const payload = { title: options.title, url, text: options.title };
   const shareFn = "share" in options ? options.share : globalThis.navigator?.share;
   const canShareFn = "canShare" in options ? options.canShare : globalThis.navigator?.canShare;

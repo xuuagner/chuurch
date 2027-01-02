@@ -45,6 +45,10 @@ export function commentsForPost(comments: Comment[], postId: string): Comment[] 
   return comments.filter((comment) => comment.post_id === postId);
 }
 
+export function commentsForUpdate(comments: Comment[], updateId: string): Comment[] {
+  return comments.filter((comment) => comment.update_id === updateId);
+}
+
 export function mergeCommentsForPost(existing: Comment[], postId: string, incoming: Comment[]): Comment[] {
   const others = existing.filter((comment) => comment.post_id !== postId);
   const seen = new Set<string>();
@@ -57,8 +61,24 @@ export function mergeCommentsForPost(existing: Comment[], postId: string, incomi
   return [...others, ...merged];
 }
 
+export function mergeCommentsForUpdate(existing: Comment[], updateId: string, incoming: Comment[]): Comment[] {
+  const others = existing.filter((comment) => comment.update_id !== updateId);
+  const seen = new Set<string>();
+  const merged: Comment[] = [];
+  for (const comment of incoming) {
+    if (comment.update_id !== updateId || seen.has(comment.id)) continue;
+    seen.add(comment.id);
+    merged.push(comment);
+  }
+  return [...others, ...merged];
+}
+
 export function publishedCommentCount(comments: Comment[], postId: string): number {
   return comments.filter((comment) => comment.post_id === postId && comment.status === "published").length;
+}
+
+export function publishedUpdateCommentCount(comments: Comment[], updateId: string): number {
+  return comments.filter((comment) => comment.update_id === updateId && comment.status === "published").length;
 }
 
 export function shouldFetchPostComments(options: {
@@ -75,7 +95,8 @@ export function shouldFetchPostComments(options: {
 
 export function mapCommentRow(row: {
   id: string;
-  post_id: string;
+  post_id: string | null;
+  update_id?: string | null;
   parent_id: string | null;
   author_id: string;
   body: string;
@@ -87,6 +108,7 @@ export function mapCommentRow(row: {
   return {
     id: row.id,
     post_id: row.post_id,
+    update_id: row.update_id ?? null,
     parent_id: row.parent_id,
     author_id: row.author_id,
     body: row.body,
