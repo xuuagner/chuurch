@@ -72,12 +72,84 @@ export function validateMediaFile(file: MediaValidationInput): MediaValidationRe
 }
 
 export const VIDEO_AUTOPLAY_THRESHOLD = 0.5;
+export const VIDEO_LOAD_ROOT_MARGIN = "320px 0px";
+export const FEED_MUTE_STORAGE_KEY = "chuurch-feed-muted";
 
 export function shouldPlayVisibleVideo(
   intersectionRatio: number,
   threshold = VIDEO_AUTOPLAY_THRESHOLD,
 ): boolean {
   return intersectionRatio >= threshold;
+}
+
+export function shouldLoadNearbyVideo(isIntersecting: boolean): boolean {
+  return isIntersecting;
+}
+
+export type VisibleVideoCandidate = {
+  id: string;
+  ratio: number;
+};
+
+export function pickActiveVideoId(
+  candidates: VisibleVideoCandidate[],
+  threshold = VIDEO_AUTOPLAY_THRESHOLD,
+): string | null {
+  let best: VisibleVideoCandidate | null = null;
+  for (const candidate of candidates) {
+    if (!shouldPlayVisibleVideo(candidate.ratio, threshold)) continue;
+    if (!best || candidate.ratio > best.ratio) best = candidate;
+  }
+  return best?.id ?? null;
+}
+
+export function readFeedMutedPreference(stored: string | null | undefined): boolean {
+  return stored !== "0";
+}
+
+export function writeFeedMutedPreference(muted: boolean): "0" | "1" {
+  return muted ? "1" : "0";
+}
+
+export function extensionFromMediaUrl(mediaUrl: string): string | null {
+  const cleaned = mediaUrl.trim().split("#")[0]?.split("?")[0] ?? "";
+  const ext = cleaned.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "jpeg") return "jpg";
+  if (EXTENSION_MIME[ext]) return ext;
+  return null;
+}
+
+export function downloadFilename(title: string, mediaUrl: string, mimeType: string): string {
+  const fromMime = extensionForMime(mimeType);
+  const ext = fromMime !== "bin" ? fromMime : (extensionFromMediaUrl(mediaUrl) ?? "bin");
+  const slug = title
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/g, "");
+  return `${slug || "chuurch-post"}.${ext}`;
+}
+
+export function postPermalink(origin: string, postId: string): string {
+  return `${origin.replace(/\/+$/, "")}/post/${encodeURIComponent(postId)}`;
+}
+
+export function canUseNativeShare(
+  share: unknown,
+  canShare?: ((data: { url: string; title?: string }) => boolean) | undefined,
+  data?: { url: string; title?: string },
+): boolean {
+  if (typeof share !== "function") return false;
+  if (typeof canShare === "function" && data) {
+    try {
+      return canShare(data);
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function extensionForMime(mimeType: string): string {

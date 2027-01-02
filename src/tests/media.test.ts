@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  canUseNativeShare,
+  downloadFilename,
   IMAGE_MAX_BYTES,
+  pickActiveVideoId,
+  postPermalink,
+  readFeedMutedPreference,
+  shouldLoadNearbyVideo,
   shouldPlayVisibleVideo,
   VIDEO_AUTOPLAY_THRESHOLD,
   VIDEO_MAX_BYTES,
   validateMediaFile,
+  writeFeedMutedPreference,
 } from "../lib/media.ts";
 
 describe("media validation", () => {
@@ -59,5 +66,58 @@ describe("viewport video playback", () => {
     assert.equal(shouldPlayVisibleVideo(0.49), false);
     assert.equal(shouldPlayVisibleVideo(0.5), true);
     assert.equal(shouldPlayVisibleVideo(1), true);
+  });
+
+  it("loads a video only when it is near the viewport", () => {
+    assert.equal(shouldLoadNearbyVideo(false), false);
+    assert.equal(shouldLoadNearbyVideo(true), true);
+  });
+
+  it("plays only the most visible video when several are on screen", () => {
+    assert.equal(
+      pickActiveVideoId([
+        { id: "a", ratio: 0.4 },
+        { id: "b", ratio: 0.72 },
+        { id: "c", ratio: 0.61 },
+      ]),
+      "b",
+    );
+    assert.equal(pickActiveVideoId([{ id: "a", ratio: 0.2 }]), null);
+  });
+});
+
+describe("feed sound preference", () => {
+  it("starts muted and treats only an explicit unmute as sound-on", () => {
+    assert.equal(readFeedMutedPreference(null), true);
+    assert.equal(readFeedMutedPreference("1"), true);
+    assert.equal(readFeedMutedPreference("0"), false);
+    assert.equal(writeFeedMutedPreference(true), "1");
+    assert.equal(writeFeedMutedPreference(false), "0");
+  });
+});
+
+describe("download filenames and permalinks", () => {
+  it("builds a slug filename from the post title and media type", () => {
+    assert.equal(
+      downloadFilename("The circus is just one of my careers.", "/demo-memes/01.jpg", "image/jpeg"),
+      "the-circus-is-just-one-of-my-careers.jpg",
+    );
+    assert.equal(downloadFilename("???", "https://cdn.example/clip.mp4", "video/mp4"), "chuurch-post.mp4");
+    assert.equal(downloadFilename("Loop", "/demo-memes/party.gif", "image/gif"), "loop.gif");
+  });
+
+  it("builds a stable per-post permalink", () => {
+    assert.equal(postPermalink("https://chuurch.example/", "abc 1"), "https://chuurch.example/post/abc%201");
+  });
+});
+
+describe("share helpers", () => {
+  it("uses the native share sheet only when the browser exposes it", () => {
+    assert.equal(canUseNativeShare(undefined), false);
+    assert.equal(canUseNativeShare(async () => undefined), true);
+    assert.equal(
+      canUseNativeShare(async () => undefined, () => false, { url: "https://chuurch.example/post/1" }),
+      false,
+    );
   });
 });

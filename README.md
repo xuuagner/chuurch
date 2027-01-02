@@ -16,7 +16,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The feed uses 14 starter meme and media posts from `public/demo-memes/`. Voting, commenting, nested replies, and submitting all work against local sample data. A dismissible banner notes that Supabase keys are not connected yet. MP4 upload, muted auto-loop playback, and the mute toggle stay available for videos you add later.
+Open [http://localhost:3000](http://localhost:3000). The feed uses 14 starter meme and media posts from `public/demo-memes/`. Voting, commenting, nested replies, and submitting all work against local sample data. A dismissible banner notes that Supabase keys are not connected yet. MP4 upload stays available for videos you add later. Videos autoplay muted when they scroll into view, pause when they leave, and only one plays at a time. Unmute applies for the rest of the visit. Each post can be downloaded, and Share uses the device share sheet when the browser provides one.
 
 Useful scripts:
 
@@ -90,7 +90,7 @@ Storage paths are `<authorId>/<sha256>.<ext>` in the `memes` bucket. Images are 
 
 ## Demo media
 
-Starter images live in `public/demo-memes/`. The demo feed is image posts for now. MP4 files still upload through Submit, play muted on auto-loop with a mute toggle, and import through `scripts/bulk-import.mjs`.
+Starter images live in `public/demo-memes/`. The demo feed is image posts for now. MP4 files still upload through Submit, autoplay muted on loop when scrolled into view, and import through `scripts/bulk-import.mjs`. Each post has Download and Share actions; Share copies `/post/<id>` when the native share sheet is unavailable.
 
 ## License
 
