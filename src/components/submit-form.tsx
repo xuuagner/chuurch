@@ -1,21 +1,37 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { POST_TITLE_MAX } from "@/lib/limits";
 import { ACCEPT_ATTRIBUTE, validateMediaFile } from "@/lib/media";
+import {
+  emptySubmitFormFields,
+  submitFormFieldsAfterAttempt,
+  SUBMIT_FORM_DEFAULT_TAG,
+} from "@/lib/submit-form";
 import { TAGS, type Tag } from "@/lib/types";
 import { useChuurch } from "./chuurch-provider";
 
 export function SubmitForm() {
   const { demoMode, user, submitPost } = useChuurch();
   const router = useRouter();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
-  const [tag, setTag] = useState<Tag>("Classic");
+  const [tag, setTag] = useState<Tag>(SUBMIT_FORM_DEFAULT_TAG);
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+
+  const resetForm = () => {
+    const cleared = emptySubmitFormFields();
+    setTitle(cleared.title);
+    setTag(cleared.tag);
+    setFile(cleared.file);
+    setError(cleared.error);
+    setDragOver(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
 
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   const validation = file ? validateMediaFile(file) : null;
@@ -64,9 +80,19 @@ export function SubmitForm() {
           setError(null);
           try {
             const id = await submitPost({ title, tag, file });
+            resetForm();
             router.push(id ? `/post/${id}` : "/");
           } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not submit.");
+            const kept = submitFormFieldsAfterAttempt(false, {
+              title,
+              tag,
+              file,
+              error: err instanceof Error ? err.message : "Could not submit.",
+            });
+            setTitle(kept.title);
+            setTag(kept.tag);
+            setFile(kept.file);
+            setError(kept.error);
           } finally {
             setBusy(false);
           }
@@ -88,6 +114,7 @@ export function SubmitForm() {
           }}
         >
           <input
+            ref={fileInputRef}
             type="file"
             accept={ACCEPT_ATTRIBUTE}
             className="sr-only"
