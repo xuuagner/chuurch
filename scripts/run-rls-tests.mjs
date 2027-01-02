@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
  * Apply chuurch SQL migrations to a real Postgres instance and run RLS checks.
+ * Covers 001 through 004, including Updates permissions.
  *
  * Usage:
  *   npm run test:rls
@@ -74,6 +75,8 @@ function main() {
     path.join(root, "supabase/migrations/002_production_rls.sql"),
     path.join(root, "supabase/migrations/003_profile_avatars.sql"),
     path.join(root, "supabase/migrations/003_profile_avatars.sql"),
+    path.join(root, "supabase/migrations/004_updates.sql"),
+    path.join(root, "supabase/migrations/004_updates.sql"),
     path.join(root, "supabase/tests/rls_verification.sql"),
   ];
 

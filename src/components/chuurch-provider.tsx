@@ -16,7 +16,9 @@ import { runPasskeyRegistration, runPasskeySignIn, type PasskeyCeremonyResult } 
 import {
   mapCommentRow,
   mergeCommentsForPost,
+  mergeCommentsForUpdate,
   publishedCommentCount,
+  publishedUpdateCommentCount,
   shouldFetchPostComments,
 } from "@/lib/comments";
 import {
@@ -25,21 +27,26 @@ import {
   extractAvatarStoragePath,
   validateAvatarFile,
 } from "@/lib/avatars";
-import { DEMO_COMMENTS, DEMO_GUEST, DEMO_POSTS } from "@/lib/demo-data";
+import { DEMO_COMMENTS, DEMO_GUEST, DEMO_POSTS, DEMO_UPDATES } from "@/lib/demo-data";
 import { useHydrated } from "@/lib/use-hydrated";
 import {
   addDemoComment,
   addDemoPost,
+  addDemoUpdateComment,
   deleteDemoComment,
   deleteDemoPost,
+  deleteDemoUpdate,
   loadDemoState,
   resetDemoState,
   resolveDemoMediaUrls,
+  resolveDemoUpdateMediaUrls,
+  saveDemoUpdate,
   setDemoAvatar,
   setDemoCommentStatus,
   setDemoPostStatus,
   setDemoUser,
   voteDemoPost,
+  voteDemoUpdate,
   type DemoState,
 } from "@/lib/demo-store";
 import {
@@ -51,6 +58,14 @@ import {
 } from "@/lib/feed";
 import { extensionForMime, validateMediaFile } from "@/lib/media";
 import { deletePostAndCleanupStorage } from "@/lib/storage";
+import { COMMENT_MAX, COMMENT_MIN } from "@/lib/limits";
+import { fallbackPreview, type LinkPreview } from "@/lib/link-preview";
+import {
+  mapUpdateRow,
+  updatesPageHasMore,
+  updatesPageRange,
+  validateUpdateInput,
+} from "@/lib/updates";
 import { createClient } from "@/lib/supabase/client";
 import type {
   Comment,
@@ -60,6 +75,7 @@ import type {
   SortMode,
   Tag,
   TagFilter,
+  UpdatePost,
 } from "@/lib/types";
 import { applyVoteDelta, nextVote, type VoteState } from "@/lib/votes";
 
@@ -67,6 +83,15 @@ type SubmitInput = {
   title: string;
   tag: Tag;
   file: File;
+};
+
+export type SaveUpdateInput = {
+  id?: string;
+  title: string;
+  body: string;
+  linkUrl?: string | null;
+  file?: File | null;
+  removeVideo?: boolean;
 };
 
 type FeedQuery = {
@@ -80,22 +105,35 @@ type ChuurchContextValue = {
   configMissing: boolean;
   user: SessionUser | null;
   posts: Post[];
+  updates: UpdatePost[];
   comments: Comment[];
   votes: Record<string, VoteState>;
+  updateVotes: Record<string, VoteState>;
   error: string | null;
   feedHasMore: boolean;
   feedLoadingMore: boolean;
+  updatesHasMore: boolean;
+  updatesLoadingMore: boolean;
   commentsLoading: Record<string, boolean>;
   refresh: () => Promise<void>;
   setFeedQuery: (query: FeedQuery) => Promise<void>;
   loadMorePosts: () => Promise<void>;
+  loadUpdates: () => Promise<void>;
+  loadMoreUpdates: () => Promise<void>;
   loadPost: (postId: string) => Promise<Post | null>;
+  loadUpdate: (updateId: string) => Promise<UpdatePost | null>;
   loadComments: (postId: string) => Promise<void>;
+  loadUpdateComments: (updateId: string) => Promise<void>;
   vote: (postId: string, value: 1 | -1) => Promise<void>;
+  voteUpdate: (updateId: string, value: 1 | -1) => Promise<void>;
   addComment: (postId: string, body: string, parentId?: string | null) => Promise<void>;
+  addUpdateComment: (updateId: string, body: string, parentId?: string | null) => Promise<void>;
   submitPost: (input: SubmitInput) => Promise<string>;
+  saveUpdate: (input: SaveUpdateInput) => Promise<string>;
+  previewUpdateLink: (url: string) => Promise<LinkPreview>;
   hidePost: (postId: string) => Promise<void>;
   deletePost: (postId: string) => Promise<void>;
+  deleteUpdate: (updateId: string) => Promise<void>;
   hideComment: (commentId: string) => Promise<void>;
   deleteComment: (commentId: string) => Promise<void>;
   signInWithPassword: (email: string, password: string) => Promise<void>;
@@ -148,12 +186,16 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(demoMode || configMissing);
   const [user, setUser] = useState<SessionUser | null>(demoMode ? DEMO_GUEST : null);
   const [posts, setPosts] = useState<Post[]>(demoMode ? DEMO_POSTS : []);
+  const [updates, setUpdates] = useState<UpdatePost[]>(demoMode ? DEMO_UPDATES : []);
   const [comments, setComments] = useState<Comment[]>(demoMode ? DEMO_COMMENTS : []);
   const [votes, setVotes] = useState<Record<string, VoteState>>({});
+  const [updateVotes, setUpdateVotes] = useState<Record<string, VoteState>>({});
   const [error, setError] = useState<string | null>(null);
   const [demoState, setDemoState] = useState<DemoState | null>(null);
   const [feedHasMore, setFeedHasMore] = useState(false);
   const [feedLoadingMore, setFeedLoadingMore] = useState(false);
+  const [updatesHasMore, setUpdatesHasMore] = useState(false);
+  const [updatesLoadingMore, setUpdatesLoadingMore] = useState(false);
   const [commentsLoading, setCommentsLoading] = useState<Record<string, boolean>>({});
 
   const userRef = useRef(user);
@@ -161,6 +203,10 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
   const feedPageRef = useRef(0);
   const loadedCommentPostsRef = useRef(new Set<string>());
   const loadingCommentPostsRef = useRef(new Set<string>());
+  const loadedCommentUpdatesRef = useRef(new Set<string>());
+  const loadingCommentUpdatesRef = useRef(new Set<string>());
+  const updatesPageRef = useRef(0);
+  const updatesLoadedRef = useRef(false);
 
   useEffect(() => {
     userRef.current = user;
@@ -171,8 +217,11 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
     setUser(state.user);
     setComments(state.comments);
     setVotes(state.votes);
+    setUpdateVotes(state.updateVotes ?? {});
     setPosts(await resolveDemoMediaUrls(state.posts));
+    setUpdates(await resolveDemoUpdateMediaUrls(state.updates ?? []));
     setFeedHasMore(false);
+    setUpdatesHasMore(false);
   }, []);
 
   const fetchSessionUser = useCallback(async (): Promise<SessionUser | null> => {
@@ -189,6 +238,18 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       .maybeSingle();
     if (!profile) return null;
     return mapProfile({ ...profile, email: authUser.email });
+  }, []);
+
+  const fetchLiveUpdatesPage = useCallback(async (pageIndex: number) => {
+    const supabase = createClient();
+    const { from, to } = updatesPageRange(pageIndex);
+    const { data, error: updateError } = await supabase
+      .from("updates")
+      .select("*, profiles:author_id(handle, avatar_url)")
+      .order("created_at", { ascending: false })
+      .range(from, to);
+    if (updateError) throw updateError;
+    return (data ?? []).map((row) => mapUpdateRow(row));
   }, []);
 
   const fetchLiveFeedPage = useCallback(
@@ -226,12 +287,15 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       return;
     }
     const supabase = createClient();
-    const { data: voteRows } = await supabase.from("votes").select("post_id, value").eq("user_id", sessionUser.id);
+    const { data: voteRows } = await supabase.from("votes").select("post_id, update_id, value").eq("user_id", sessionUser.id);
     const nextVotes: Record<string, VoteState> = {};
+    const nextUpdateVotes: Record<string, VoteState> = {};
     for (const vote of voteRows ?? []) {
-      nextVotes[vote.post_id] = vote.value as VoteState;
+      if (vote.post_id) nextVotes[vote.post_id] = vote.value as VoteState;
+      if (vote.update_id) nextUpdateVotes[vote.update_id] = vote.value as VoteState;
     }
     setVotes(nextVotes);
+    setUpdateVotes(nextUpdateVotes);
   }, []);
 
   const refreshLive = useCallback(async () => {
@@ -246,9 +310,17 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
     setComments([]);
     loadedCommentPostsRef.current = new Set();
     loadingCommentPostsRef.current = new Set();
+    loadedCommentUpdatesRef.current = new Set();
+    loadingCommentUpdatesRef.current = new Set();
     setCommentsLoading({});
+    if (updatesLoadedRef.current) {
+      const updatePage = await fetchLiveUpdatesPage(0);
+      setUpdates(updatePage);
+      updatesPageRef.current = 0;
+      setUpdatesHasMore(updatesPageHasMore(updatePage.length));
+    }
     await fetchVotes(sessionUser);
-  }, [fetchLiveFeedPage, fetchSessionUser, fetchVotes]);
+  }, [fetchLiveFeedPage, fetchLiveUpdatesPage, fetchSessionUser, fetchVotes]);
 
   const refresh = useCallback(async () => {
     setError(null);
@@ -304,6 +376,61 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       setFeedLoadingMore(false);
     }
   }, [feedHasMore, feedLoadingMore, fetchLiveFeedPage, liveMode]);
+
+  const loadUpdates = useCallback(async () => {
+    if (!liveMode) return;
+    setError(null);
+    try {
+      const page = await fetchLiveUpdatesPage(0);
+      setUpdates(page);
+      updatesPageRef.current = 0;
+      updatesLoadedRef.current = true;
+      setUpdatesHasMore(updatesPageHasMore(page.length));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load updates.");
+    }
+  }, [fetchLiveUpdatesPage, liveMode]);
+
+  const loadMoreUpdates = useCallback(async () => {
+    if (!liveMode || updatesLoadingMore || !updatesHasMore) return;
+    setUpdatesLoadingMore(true);
+    setError(null);
+    try {
+      const nextPage = updatesPageRef.current + 1;
+      const page = await fetchLiveUpdatesPage(nextPage);
+      setUpdates((current) => {
+        const seen = new Set(current.map((item) => item.id));
+        return [...current, ...page.filter((item) => !seen.has(item.id))];
+      });
+      updatesPageRef.current = nextPage;
+      setUpdatesHasMore(updatesPageHasMore(page.length));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load more updates.");
+    } finally {
+      setUpdatesLoadingMore(false);
+    }
+  }, [fetchLiveUpdatesPage, liveMode, updatesHasMore, updatesLoadingMore]);
+
+  const loadUpdate = useCallback(
+    async (updateId: string) => {
+      const existing = updates.find((update) => update.id === updateId);
+      if (existing) return existing;
+      if (!liveMode) return updates.find((update) => update.id === updateId) ?? null;
+
+      const supabase = createClient();
+      const { data, error: updateError } = await supabase
+        .from("updates")
+        .select("*, profiles:author_id(handle, avatar_url)")
+        .eq("id", updateId)
+        .maybeSingle();
+      if (updateError) throw updateError;
+      if (!data) return null;
+      const mapped = mapUpdateRow(data);
+      setUpdates((current) => (current.some((item) => item.id === mapped.id) ? current : [mapped, ...current]));
+      return mapped;
+    },
+    [liveMode, updates],
+  );
 
   const loadPost = useCallback(
     async (postId: string) => {
@@ -378,6 +505,58 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
     [loadComments],
   );
 
+  const loadUpdateComments = useCallback(
+    async (updateId: string) => {
+      if (
+        !shouldFetchPostComments({
+          demoMode: !liveMode,
+          loadedPostIds: loadedCommentUpdatesRef.current,
+          loadingPostIds: loadingCommentUpdatesRef.current,
+          postId: updateId,
+        })
+      ) {
+        return;
+      }
+
+      loadingCommentUpdatesRef.current.add(updateId);
+      setCommentsLoading((current) => ({ ...current, [updateId]: true }));
+      try {
+        const supabase = createClient();
+        let commentsQuery = supabase
+          .from("comments")
+          .select("*, profiles:author_id(handle, avatar_url)")
+          .eq("update_id", updateId)
+          .order("created_at", { ascending: true });
+        if (userRef.current?.role !== "admin") {
+          commentsQuery = commentsQuery.eq("status", "published");
+        }
+        const { data: commentRows, error: commentError } = await commentsQuery;
+        if (commentError) throw commentError;
+        const mapped = (commentRows ?? []).map((row) => mapCommentRow(row));
+        setComments((current) => mergeCommentsForUpdate(current, updateId, mapped));
+        const count = publishedUpdateCommentCount(mapped, updateId);
+        setUpdates((current) =>
+          current.map((update) => (update.id === updateId ? { ...update, comment_count: count } : update)),
+        );
+        loadedCommentUpdatesRef.current.add(updateId);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not load comments.");
+      } finally {
+        loadingCommentUpdatesRef.current.delete(updateId);
+        setCommentsLoading((current) => ({ ...current, [updateId]: false }));
+      }
+    },
+    [liveMode],
+  );
+
+  const reloadUpdateComments = useCallback(
+    async (updateId: string) => {
+      loadedCommentUpdatesRef.current.delete(updateId);
+      await loadUpdateComments(updateId);
+    },
+    [loadUpdateComments],
+  );
+
   useEffect(() => {
     if (!hydrated) return;
     // Load persisted demo state or the live Supabase session after hydration.
@@ -420,11 +599,14 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
           .eq("user_id", sessionUser.id);
         if (deleteError) throw deleteError;
       } else {
-        const { error: upsertError } = await supabase.from("votes").upsert({
-          post_id: postId,
-          user_id: sessionUser.id,
-          value,
-        });
+        const { error: upsertError } = await supabase.from("votes").upsert(
+          {
+            post_id: postId,
+            user_id: sessionUser.id,
+            value,
+          },
+          { onConflict: "post_id,user_id" },
+        );
         if (upsertError) throw upsertError;
       }
       setVotes((prev) => {
@@ -440,9 +622,52 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
     [applyDemo, demoMode, demoState, requireUser, votes],
   );
 
+  const voteUpdate = useCallback(
+    async (updateId: string, value: 1 | -1) => {
+      if (demoMode) {
+        const state = demoState ?? loadDemoState();
+        await applyDemo(voteDemoUpdate(state, updateId, value));
+        return;
+      }
+      const sessionUser = requireUser();
+      const supabase = createClient();
+      const current = updateVotes[updateId] ?? 0;
+      const next = nextVote(current, value);
+      if (current === value) {
+        const { error: deleteError } = await supabase
+          .from("votes")
+          .delete()
+          .eq("update_id", updateId)
+          .eq("user_id", sessionUser.id);
+        if (deleteError) throw deleteError;
+      } else {
+        const { error: upsertError } = await supabase.from("votes").upsert(
+          {
+            update_id: updateId,
+            user_id: sessionUser.id,
+            value,
+          },
+          { onConflict: "update_id,user_id" },
+        );
+        if (upsertError) throw upsertError;
+      }
+      setUpdateVotes((prev) => {
+        const updated = { ...prev };
+        if (next === 0) delete updated[updateId];
+        else updated[updateId] = next;
+        return updated;
+      });
+      setUpdates((prev) =>
+        prev.map((update) => (update.id === updateId ? { ...update, ...applyVoteDelta(update, current, next) } : update)),
+      );
+    },
+    [applyDemo, demoMode, demoState, requireUser, updateVotes],
+  );
+
   const addComment = useCallback(
     async (postId: string, body: string, parentId: string | null = null) => {
       if (!body.trim()) throw new Error("Write a comment first.");
+      if (body.trim().length > COMMENT_MAX) throw new Error(`Comments must be ${COMMENT_MIN}–${COMMENT_MAX} characters.`);
       if (demoMode) {
         const state = demoState ?? loadDemoState();
         await applyDemo(addDemoComment(state, postId, body, parentId));
@@ -460,6 +685,176 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       await reloadPostComments(postId);
     },
     [applyDemo, demoMode, demoState, reloadPostComments, requireUser],
+  );
+
+  const addUpdateComment = useCallback(
+    async (updateId: string, body: string, parentId: string | null = null) => {
+      if (!body.trim()) throw new Error("Write a comment first.");
+      if (body.trim().length > COMMENT_MAX) throw new Error(`Comments must be ${COMMENT_MIN}–${COMMENT_MAX} characters.`);
+      if (demoMode) {
+        const state = demoState ?? loadDemoState();
+        await applyDemo(addDemoUpdateComment(state, updateId, body, parentId));
+        return;
+      }
+      const sessionUser = requireUser();
+      const supabase = createClient();
+      const { error: insertError } = await supabase.from("comments").insert({
+        update_id: updateId,
+        parent_id: parentId,
+        author_id: sessionUser.id,
+        body: body.trim(),
+      });
+      if (insertError) throw insertError;
+      await reloadUpdateComments(updateId);
+    },
+    [applyDemo, demoMode, demoState, reloadUpdateComments, requireUser],
+  );
+
+  const previewUpdateLink = useCallback(async (url: string) => {
+    try {
+      const response = await fetch("/api/link-preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      if (!response.ok) return fallbackPreview(url);
+      return (await response.json()) as LinkPreview;
+    } catch {
+      return fallbackPreview(url);
+    }
+  }, []);
+
+  const saveUpdate = useCallback(
+    async (input: SaveUpdateInput) => {
+      const validation = validateUpdateInput({
+        title: input.title,
+        body: input.body,
+        linkUrl: input.linkUrl,
+      });
+      if (!validation.ok) throw new Error(validation.error);
+
+      let preview: LinkPreview | null = null;
+      if (validation.linkUrl) {
+        preview = await previewUpdateLink(validation.linkUrl);
+      }
+
+      let mimeType: string | null = null;
+      if (input.file) {
+        const media = validateMediaFile(input.file);
+        if (!media.ok) throw new Error(media.error);
+        if (media.mediaType !== "video") throw new Error("Updates can attach an MP4 clip only.");
+        mimeType = media.mimeType;
+      }
+
+      if (demoMode) {
+        if (userRef.current?.role !== "admin") throw new Error("Only admins can publish updates.");
+        const state = demoState ?? loadDemoState();
+        const next = await saveDemoUpdate(state, {
+          id: input.id,
+          title: validation.title,
+          body: validation.body,
+          link_url: validation.linkUrl,
+          link_title: preview?.title ?? null,
+          link_image: preview?.image ?? null,
+          link_site_name: preview?.siteName ?? null,
+          file: input.file,
+          mimeType,
+          removeVideo: input.removeVideo,
+        });
+        await applyDemo(next);
+        return input.id ?? next.updates[0]?.id ?? "";
+      }
+
+      const sessionUser = requireUser();
+      if (sessionUser.role !== "admin") throw new Error("Only admins can publish updates.");
+      const supabase = createClient();
+
+      let mediaUrl: string | null | undefined;
+      if (input.file && mimeType) {
+        const path = `${sessionUser.id}/${crypto.randomUUID()}.${extensionForMime(mimeType)}`;
+        const { error: uploadError } = await supabase.storage.from("memes").upload(path, input.file, {
+          contentType: mimeType,
+          upsert: false,
+        });
+        if (uploadError) throw uploadError;
+        mediaUrl = supabase.storage.from("memes").getPublicUrl(path).data.publicUrl;
+      } else if (input.removeVideo) {
+        mediaUrl = null;
+      }
+
+      const payload = {
+        title: validation.title,
+        body: validation.body,
+        link_url: validation.linkUrl,
+        link_title: preview?.title ?? null,
+        link_image: preview?.image ?? null,
+        link_site_name: preview?.siteName ?? null,
+        ...(mediaUrl !== undefined ? { media_url: mediaUrl, mime_type: mediaUrl ? mimeType : null } : {}),
+      };
+
+      if (input.id) {
+        const { error: updateError } = await supabase.from("updates").update(payload).eq("id", input.id);
+        if (updateError) throw updateError;
+        const { data } = await supabase
+          .from("updates")
+          .select("*, profiles:author_id(handle, avatar_url)")
+          .eq("id", input.id)
+          .maybeSingle();
+        if (data) {
+          const mapped = mapUpdateRow(data);
+          setUpdates((current) => current.map((item) => (item.id === input.id ? mapped : item)));
+        }
+        return input.id;
+      }
+
+      const { data: inserted, error: insertError } = await supabase
+        .from("updates")
+        .insert({
+          author_id: sessionUser.id,
+          ...payload,
+          media_url: mediaUrl ?? null,
+          mime_type: mediaUrl ? mimeType : null,
+        })
+        .select("id")
+        .single();
+      if (insertError) throw insertError;
+      const page = await fetchLiveUpdatesPage(0);
+      setUpdates(page);
+      updatesPageRef.current = 0;
+      updatesLoadedRef.current = true;
+      setUpdatesHasMore(updatesPageHasMore(page.length));
+      return inserted.id as string;
+    },
+    [applyDemo, demoMode, demoState, fetchLiveUpdatesPage, previewUpdateLink, requireUser],
+  );
+
+  const deleteUpdate = useCallback(
+    async (updateId: string) => {
+      if (demoMode) {
+        const state = demoState ?? loadDemoState();
+        await applyDemo(deleteDemoUpdate(state, updateId));
+        return;
+      }
+      if (userRef.current?.role !== "admin") throw new Error("Only admins can delete updates.");
+      const supabase = createClient();
+      let mediaUrl = updates.find((update) => update.id === updateId)?.media_url ?? null;
+      if (!mediaUrl) {
+        const { data } = await supabase.from("updates").select("media_url").eq("id", updateId).maybeSingle();
+        mediaUrl = data?.media_url ?? null;
+      }
+      await deletePostAndCleanupStorage({
+        mediaUrl,
+        deleteRow: async () => {
+          const { error: deleteError } = await supabase.from("updates").delete().eq("id", updateId);
+          if (deleteError) throw deleteError;
+        },
+        removeObject: async (path) => supabase.storage.from("memes").remove([path]),
+      });
+      setUpdates((current) => current.filter((update) => update.id !== updateId));
+      setComments((current) => current.filter((comment) => comment.update_id !== updateId));
+      loadedCommentUpdatesRef.current.delete(updateId);
+    },
+    [applyDemo, demoMode, demoState, updates],
   );
 
   const submitPost = useCallback(
@@ -571,9 +966,10 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       const supabase = createClient();
       const { error: updateError } = await supabase.from("comments").update({ status: "hidden" }).eq("id", commentId);
       if (updateError) throw updateError;
-      if (target) await reloadPostComments(target.post_id);
+      if (target?.post_id) await reloadPostComments(target.post_id);
+      if (target?.update_id) await reloadUpdateComments(target.update_id);
     },
-    [applyDemo, comments, demoMode, demoState, reloadPostComments],
+    [applyDemo, comments, demoMode, demoState, reloadPostComments, reloadUpdateComments],
   );
 
   const deleteComment = useCallback(
@@ -587,9 +983,10 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       const supabase = createClient();
       const { error: deleteError } = await supabase.from("comments").delete().eq("id", commentId);
       if (deleteError) throw deleteError;
-      if (target) await reloadPostComments(target.post_id);
+      if (target?.post_id) await reloadPostComments(target.post_id);
+      if (target?.update_id) await reloadUpdateComments(target.update_id);
     },
-    [applyDemo, comments, demoMode, demoState, reloadPostComments],
+    [applyDemo, comments, demoMode, demoState, reloadPostComments, reloadUpdateComments],
   );
 
   const signInWithPassword = useCallback(async (email: string, password: string) => {
@@ -656,6 +1053,9 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
   const applyLocalAvatar = useCallback((avatarUrl: string | null) => {
     setUser((current) => (current ? { ...current, avatar_url: avatarUrl } : current));
     setPosts((current) =>
+      userRef.current ? applyAvatarToAuthoredItems(current, userRef.current.id, avatarUrl) : current,
+    );
+    setUpdates((current) =>
       userRef.current ? applyAvatarToAuthoredItems(current, userRef.current.id, avatarUrl) : current,
     );
     setComments((current) =>
@@ -731,22 +1131,35 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       configMissing,
       user,
       posts,
+      updates,
       comments,
       votes,
+      updateVotes,
       error,
       feedHasMore,
       feedLoadingMore,
+      updatesHasMore,
+      updatesLoadingMore,
       commentsLoading,
       refresh,
       setFeedQuery,
       loadMorePosts,
+      loadUpdates,
+      loadMoreUpdates,
       loadPost,
+      loadUpdate,
       loadComments,
+      loadUpdateComments,
       vote,
+      voteUpdate,
       addComment,
+      addUpdateComment,
       submitPost,
+      saveUpdate,
+      previewUpdateLink,
       hidePost,
       deletePost,
+      deleteUpdate,
       hideComment,
       deleteComment,
       signInWithPassword,
@@ -766,22 +1179,35 @@ export function ChuurchProvider({ children }: { children: ReactNode }) {
       configMissing,
       user,
       posts,
+      updates,
       comments,
       votes,
+      updateVotes,
       error,
       feedHasMore,
       feedLoadingMore,
+      updatesHasMore,
+      updatesLoadingMore,
       commentsLoading,
       refresh,
       setFeedQuery,
       loadMorePosts,
+      loadUpdates,
+      loadMoreUpdates,
       loadPost,
+      loadUpdate,
       loadComments,
+      loadUpdateComments,
       vote,
+      voteUpdate,
       addComment,
+      addUpdateComment,
       submitPost,
+      saveUpdate,
+      previewUpdateLink,
       hidePost,
       deletePost,
+      deleteUpdate,
       hideComment,
       deleteComment,
       signInWithPassword,

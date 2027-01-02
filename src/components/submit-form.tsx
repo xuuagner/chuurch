@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { POST_TITLE_MAX } from "@/lib/limits";
 import { ACCEPT_ATTRIBUTE, validateMediaFile } from "@/lib/media";
 import { TAGS, type Tag } from "@/lib/types";
 import { useChuurch } from "./chuurch-provider";
@@ -109,7 +110,7 @@ export function SubmitForm() {
           <input
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            maxLength={140}
+            maxLength={POST_TITLE_MAX}
             className="field"
             placeholder="Give it a title"
           />

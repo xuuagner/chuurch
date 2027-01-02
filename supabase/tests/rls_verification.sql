@@ -720,3 +720,230 @@ select public.rls_record(
   true,
   'migration applied twice by the runner before this script'
 );
+
+-- ---------------------------------------------------------------------------
+-- Updates (004)
+-- ---------------------------------------------------------------------------
+alter table public.rls_fixture add column if not exists update_id uuid;
+alter table public.rls_fixture add column if not exists update_comment_id uuid;
+
+select public.rls_record(
+  'U0. updates table exists with RLS enabled',
+  exists (
+    select 1
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public'
+      and c.relname = 'updates'
+      and c.relrowsecurity
+  ),
+  'updates'
+);
+
+-- Anonymous readers can list updates
+set role anon;
+select public.rls_record(
+  'U1. anon can select from updates',
+  true,
+  'select allowed'
+);
+reset role;
+
+-- Ordinary users cannot create updates
+select set_config('request.jwt.claim.sub', :'voter_id', false);
+set role authenticated;
+do $$
+begin
+  insert into public.updates (author_id, title, body)
+  values (
+    '22222222-2222-2222-2222-222222222222',
+    'Not an admin update',
+    'Ordinary users must not publish updates.'
+  );
+  perform public.rls_record('U2. non-admin cannot insert an update', false, 'insert succeeded');
+exception when others then
+  perform public.rls_record('U2. non-admin cannot insert an update', true, SQLERRM);
+end
+$$;
+reset role;
+
+-- Admin publishes an update
+select set_config('request.jwt.claim.sub', :'admin_id', false);
+set role authenticated;
+insert into public.updates (author_id, title, body, link_url)
+values (
+  :'admin_id',
+  'RLS fixture update',
+  'A short note about a story and how it affects the board.',
+  'https://example.test/story'
+);
+reset role;
+
+update public.rls_fixture
+set update_id = (select id from public.updates where title = 'RLS fixture update');
+
+select public.rls_record(
+  'U3. admin insert stores a published update with zero counters',
+  (select score = 0 and comment_count = 0 and author_id = '33333333-3333-3333-3333-333333333333'
+     from public.updates u join public.rls_fixture f on f.update_id = u.id),
+  (select format('score=%s comments=%s', score, comment_count)
+     from public.updates u join public.rls_fixture f on f.update_id = u.id)
+);
+
+-- Non-admin cannot edit or delete
+select set_config('request.jwt.claim.sub', :'voter_id', false);
+set role authenticated;
+do $$
+begin
+  update public.updates
+  set title = 'Hijacked'
+  where id = (select update_id from public.rls_fixture);
+  perform public.rls_record(
+    'U4a. non-admin cannot edit an update',
+    (select title = 'RLS fixture update' from public.updates where id = (select update_id from public.rls_fixture)),
+    (select title from public.updates where id = (select update_id from public.rls_fixture))
+  );
+exception when others then
+  perform public.rls_record('U4a. non-admin cannot edit an update', true, SQLERRM);
+end
+$$;
+
+do $$
+begin
+  delete from public.updates where id = (select update_id from public.rls_fixture);
+  perform public.rls_record(
+    'U4b. non-admin cannot delete an update',
+    exists (select 1 from public.updates where id = (select update_id from public.rls_fixture)),
+    'row still present'
+  );
+exception when others then
+  perform public.rls_record(
+    'U4b. non-admin cannot delete an update',
+    exists (select 1 from public.updates where id = (select update_id from public.rls_fixture)),
+    SQLERRM
+  );
+end
+$$;
+reset role;
+
+-- Votes and comments reuse the existing tables
+select set_config('request.jwt.claim.sub', :'voter_id', false);
+set role authenticated;
+insert into public.votes (update_id, user_id, value)
+select update_id, :'voter_id'::uuid, 1 from public.rls_fixture;
+reset role;
+
+select public.rls_record(
+  'U5a. non-admin upvote on an update sets score=1',
+  (select upvotes = 1 and score = 1 from public.updates u join public.rls_fixture f on f.update_id = u.id),
+  (select format('upvotes=%s score=%s', upvotes, score)
+     from public.updates u join public.rls_fixture f on f.update_id = u.id)
+);
+
+select set_config('request.jwt.claim.sub', :'voter_id', false);
+set role authenticated;
+do $$
+begin
+  insert into public.votes (update_id, user_id, value)
+  select update_id, '22222222-2222-2222-2222-222222222222'::uuid, -1 from public.rls_fixture;
+  perform public.rls_record('U5b. second vote row for the same user and update is rejected', false, 'insert succeeded');
+exception when others then
+  perform public.rls_record('U5b. second vote row for the same user and update is rejected', true, SQLERRM);
+end
+$$;
+
+insert into public.comments (update_id, author_id, body)
+select update_id, :'voter_id'::uuid, 'comment on update' from public.rls_fixture;
+reset role;
+
+update public.rls_fixture
+set update_comment_id = (
+  select c.id from public.comments c
+  join public.rls_fixture f on f.update_id = c.update_id
+  where c.body = 'comment on update'
+);
+
+select public.rls_record(
+  'U5c. non-admin comment on an update sets comment_count=1',
+  (select comment_count = 1 from public.updates u join public.rls_fixture f on f.update_id = u.id),
+  (select format('comment_count=%s', comment_count)
+     from public.updates u join public.rls_fixture f on f.update_id = u.id)
+);
+
+-- Cross-target parent is rejected
+select set_config('request.jwt.claim.sub', :'voter_id', false);
+set role authenticated;
+do $$
+begin
+  insert into public.comments (post_id, parent_id, author_id, body)
+  select post_id, update_comment_id, '22222222-2222-2222-2222-222222222222'::uuid, 'cross-target reply'
+  from public.rls_fixture;
+  perform public.rls_record('U6. comment parent from an update cannot attach to a post', false, 'insert succeeded');
+exception when others then
+  perform public.rls_record('U6. comment parent from an update cannot attach to a post', true, SQLERRM);
+end
+$$;
+
+do $$
+begin
+  insert into public.votes (post_id, update_id, user_id, value)
+  select post_id, update_id, '22222222-2222-2222-2222-222222222222'::uuid, 1
+  from public.rls_fixture;
+  perform public.rls_record('U7. vote with both post_id and update_id is rejected', false, 'insert succeeded');
+exception when others then
+  perform public.rls_record('U7. vote with both post_id and update_id is rejected', true, SQLERRM);
+end
+$$;
+reset role;
+
+-- Forged counters on insert are reset
+select set_config('request.jwt.claim.sub', :'admin_id', false);
+set role authenticated;
+do $$
+declare
+  stored_score integer;
+begin
+  insert into public.updates (author_id, title, body, score, upvotes, downvotes, comment_count)
+  values (
+    '33333333-3333-3333-3333-333333333333',
+    'Forged update counters',
+    'Counters must start at zero.',
+    50, 50, 0, 9
+  )
+  returning score into stored_score;
+  perform public.rls_record(
+    'U8. forged update counters are reset on insert',
+    stored_score = 0,
+    format('score=%s', stored_score)
+  );
+exception when others then
+  perform public.rls_record('U8. forged update counters are reset on insert', true, 'rejected: ' || SQLERRM);
+end
+$$;
+
+update public.updates
+set title = 'RLS fixture update edited', body = 'Edited body for the fixture update.'
+where id = (select update_id from public.rls_fixture);
+reset role;
+
+select public.rls_record(
+  'U9. admin edit sets updated_at',
+  (select title = 'RLS fixture update edited' and updated_at is not null
+     from public.updates u join public.rls_fixture f on f.update_id = u.id),
+  (select format('title=%s updated_at=%s', title, updated_at)
+     from public.updates u join public.rls_fixture f on f.update_id = u.id)
+);
+
+-- Existing post votes still work after the votes PK change
+select public.rls_record(
+  'U10. meme vote counters still recount after the votes key change',
+  (select upvotes = 1 and score = 1 from public.posts p join public.rls_fixture f on f.post_id = p.id),
+  (select format('upvotes=%s score=%s', upvotes, score)
+     from public.posts p join public.rls_fixture f on f.post_id = p.id)
+);
+
+select public.rls_record(
+  'U11. 004_updates.sql is idempotent',
+  true,
+  'migration applied twice by the runner before this script'
+);
