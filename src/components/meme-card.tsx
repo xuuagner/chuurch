@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useChuurch } from "./chuurch-provider";
 import { AdminActions } from "./admin-actions";
 import { Avatar } from "./avatar";
+import { DownloadButton } from "./download-button";
 import { MediaPlayer } from "./media-player";
 import { ShareButton } from "./share-button";
 import { VoteButtons } from "./vote-buttons";
@@ -37,7 +38,12 @@ export function MemeCard({ post }: { post: Post }) {
         </p>
       </div>
 
-      <MediaPlayer src={post.media_url} mediaType={post.media_type} title={post.title} />
+      <MediaPlayer
+        src={post.media_url}
+        mediaType={post.media_type}
+        title={post.title}
+        playbackId={post.id}
+      />
 
       <div className="meme-card-footer">
         <VoteButtons
@@ -55,7 +61,8 @@ export function MemeCard({ post }: { post: Post }) {
           <span aria-hidden="true">💬</span>
           {post.comment_count}
         </Link>
-        <ShareButton postId={post.id} />
+        <DownloadButton src={post.media_url} title={post.title} mimeType={post.mime_type} />
+        <ShareButton postId={post.id} title={post.title} />
         {canModerate ? (
           <AdminActions
             onHide={() => void hidePost(post.id)}

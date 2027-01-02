@@ -1,26 +1,30 @@
 "use client";
 
 import { useState } from "react";
+import { sharePostLink } from "@/lib/share";
 
-export function ShareButton({ postId }: { postId: string }) {
-  const [copied, setCopied] = useState(false);
+export function ShareButton({ postId, title }: { postId: string; title: string }) {
+  const [status, setStatus] = useState<"idle" | "copied" | "shared">("idle");
 
   return (
     <button
       type="button"
       className="card-action"
+      aria-label={status === "copied" ? "Link copied" : "Share post"}
       onClick={async () => {
-        const url = `${window.location.origin}/post/${postId}`;
-        try {
-          await navigator.clipboard.writeText(url);
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1500);
-        } catch {
-          window.prompt("Copy this link", url);
+        const result = await sharePostLink({ postId, title });
+        if (result === "copied" || result === "prompted") {
+          setStatus("copied");
+          window.setTimeout(() => setStatus("idle"), 1500);
+          return;
+        }
+        if (result === "shared") {
+          setStatus("shared");
+          window.setTimeout(() => setStatus("idle"), 1500);
         }
       }}
     >
-      {copied ? "Copied" : "Share"}
+      <span aria-live="polite">{status === "copied" ? "Copied" : status === "shared" ? "Shared" : "Share"}</span>
     </button>
   );
 }

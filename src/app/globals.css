@@ -413,12 +413,27 @@ select {
   position: absolute;
   right: 12px;
   top: 12px;
-  border: 1px solid var(--line);
-  background: rgba(8, 8, 11, 0.72);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--frame-gold);
+  background: rgba(8, 8, 11, 0.78);
   color: var(--text);
   font-size: 12px;
   font-weight: 500;
   padding: 6px 10px;
+  cursor: pointer;
+}
+
+.unmute-btn:hover {
+  border-color: var(--frame-gold-hover);
+  color: var(--accent);
+}
+
+.card-action:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .gothic-arches {
